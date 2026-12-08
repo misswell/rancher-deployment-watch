@@ -7,7 +7,8 @@ import { IpcServer } from "./ipc-server.js";
 import { PairingAuthority } from "../security/authentication.js";
 import { AuditLog } from "../security/audit.js";
 import { assertPermission } from "../security/permissions.js";
-import { auditPath, pidPath, socketPath as defaultSocketPath } from "../config/paths.js";
+import { auditPath, pidPath, socketPath as defaultSocketPath, configPath } from "../config/paths.js";
+import { saveConfig } from "../config/storage.js";
 import { timeoutForMethod, isMutatingMethod, methodNames } from "../shared/bridge-protocol.js";
 
 export const DAEMON_VERSION = "0.1.0";
@@ -20,7 +21,8 @@ export class BridgeDaemon {
     logger = () => {},
     now = () => Date.now(),
     audit = null,
-    idleCheckIntervalMs = 60 * 1000
+    idleCheckIntervalMs = 60 * 1000,
+    configFile = null
   } = {}) {
     this.config = config;
     this.socketPath = socketPath;
@@ -29,6 +31,7 @@ export class BridgeDaemon {
     this.now = now;
     this.audit = audit || new AuditLog({ file: auditPath(), retentionDays: config.auditRetentionDays || 30 });
     this.idleCheckIntervalMs = idleCheckIntervalMs;
+    this.configFile = configFile;
     this.authority = new PairingAuthority({ key: config.pairingKey, extensionId: config.extensionId });
     this.wsServer = null;
     this.ipcServer = null;
@@ -211,10 +214,15 @@ export class BridgeDaemon {
     this.logger(`extension event: ${event}`);
   }
 
+  // 首次配对成功后把扩展 ID 固定下来：之后的连接必须是同一个扩展。
   recordExtensionId(extensionId) {
     if (!extensionId || this.config.extensionId === extensionId) return;
     this.config.extensionId = extensionId;
     this.authority.setExtensionId(extensionId);
+    if (this.configFile) {
+      saveConfig({ ...this.config, __path: this.configFile }, { file: this.configFile })
+        .catch((error) => this.logger(`persist extension id failed: ${error?.message || error}`));
+    }
   }
 
   startIdleWatch() {

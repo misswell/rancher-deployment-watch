@@ -369,3 +369,44 @@ test("extension bridge reconnects by itself after a daemon restart", async () =>
     await context.stop();
   }
 });
+
+test("pins the paired extension id into the config file", async () => {
+  const { mkdtemp, writeFile, readFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const path = await import("node:path");
+  const { BridgeDaemon } = await import("../mcp/daemon/index.js");
+  const dir = await mkdtemp(path.join(tmpdir(), "rm-pin-"));
+  const configFile = path.join(dir, "config.json");
+  const port = await getFreePort();
+  const config = testConfig({ port });
+  await writeFile(configFile, `${JSON.stringify(config)}\n`, { mode: 0o600 });
+  const socketPath = path.join(dir, "bridge.sock");
+  const daemon = new BridgeDaemon({
+    config,
+    socketPath,
+    configFile,
+    logger: () => {},
+    idleCheckIntervalMs: 100000
+  });
+  await daemon.start();
+  const extension = new FakeExtension({ port });
+  try {
+    await extension.connect();
+    await extension.waitForPairing();
+    const deadline = Date.now() + 2000;
+    let stored = "";
+    while (Date.now() < deadline) {
+      stored = await readFile(configFile, "utf8");
+      if (JSON.parse(stored).extensionId) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const parsed = JSON.parse(stored);
+    assert.equal(parsed.extensionId, TEST_EXTENSION_ID, "配对后应把扩展 ID 固定到配置文件");
+    // 配对密钥仍然只在 0600 配置文件里，且能被读回。
+    assert.equal(parsed.pairingKey, TEST_KEY);
+  } finally {
+    extension.close();
+    await daemon.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

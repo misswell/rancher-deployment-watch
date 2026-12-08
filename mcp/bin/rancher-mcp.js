@@ -148,7 +148,8 @@ async function commandBridge(action, flags) {
     const daemon = new BridgeDaemon({
       config,
       socketPath: flags.socket || defaultSocketPath(),
-      logger
+      logger,
+      configFile: configPath()
     });
     await daemon.start();
     const shutdown = async () => {

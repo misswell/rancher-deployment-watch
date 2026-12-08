@@ -239,6 +239,12 @@ rancher_exec_command: command 必须是数组，例如 ["df","-h"]
 
 **日志里有敏感信息吗**：扩展在把日志交给 MCP 之前会脱敏 Authorization、Bearer、JWT、各类云密钥、连接串密码与私钥块；日志内容仍会进入当前 AI 客户端的上下文，客户端自身的上下文与数据处理规则不归扩展控制。
 
+**扩展 ID 固定后怎么换**：首次配对成功后 Daemon 会把扩展 ID 写进配置文件，之后只接受同一个扩展。重新打包或换扩展后，执行 `rancher-mcp token rotate` 并把配置里的 `extensionId` 清空，再重新配对。
+
+**Chrome 回收 Service Worker 后会不会断**：不会长期断。扩展在连接成功后每 20 秒发心跳，并靠 30 秒的 `chrome.alarms` 把被回收的 Service Worker 唤醒重连；`rancher-mcp bridge status` 显示 `reconnecting` 时等退避结束即可。心跳与重连只保证「尽快恢复」，所有请求仍然各自带超时。
+
+**企业策略禁用扩展 WebSocket 怎么办**：默认桥接是 WebSocket（已在 Chrome 122+ 验证）。若浏览器策略或网络环境让 WebSocket 不可用，应改用 Chrome Native Messaging 作为桥接替代，而不是关闭浏览器安全机制；当前版本遇到无法升级的连接会返回 `UNSUPPORTED_FEATURE`，不会退回网页 DOM 自动化。
+
 **写操作会不会重复执行**：不会。operationId 一次一用，审批带参数摘要与过期时间，执行前校验 resourceVersion，重复确认直接拒绝。
 
 ## 数据与权限
