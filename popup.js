@@ -15,6 +15,9 @@ import {
   clusterKey,
   clusterDisplayName,
   settingsWithClusterName,
+  timelineEnvironmentFromSettings,
+  timelineSortFromSettings,
+  settingsWithTimelineFilters,
   refreshSecondsFromSettings,
   deploymentDisplayName,
   watchesWithDeploymentName,
@@ -296,7 +299,27 @@ function timelineNormalTimes() {
   return normalTimes;
 }
 
-const TIMELINE_SORT_MODES = new Set(["normal", "abnormal", "separate", "merged"]);
+// 时间线范围与排序取自 settings，弹窗每次打开都沿用上一次的选择。
+function applyTimelinePreferences(source = {}) {
+  timelineEnvironment = timelineEnvironmentFromSettings(source);
+  timelineSort = timelineSortFromSettings(source);
+}
+
+async function saveTimelineFilters() {
+  const previousSettings = settings;
+  const nextSettings = settingsWithTimelineFilters(settings, {
+    environment: timelineEnvironment,
+    sort: timelineSort
+  });
+  // 先更新内存再写存储，连续改动范围与排序时才不会互相覆盖。
+  settings = nextSettings;
+  try {
+    await chrome.storage.local.set({ [SETTINGS_KEY]: nextSettings });
+  } catch (error) {
+    settings = previousSettings;
+    summary.textContent = `时间线设置保存失败：${error?.message || "无法写入本地存储"}`;
+  }
+}
 
 function syncTimelineFilters(environments, visible) {
   timelineFilters.classList.toggle("hidden", !visible);
@@ -392,7 +415,7 @@ function renderTimeline(environments = []) {
     return;
   }
 
-  const sortMode = TIMELINE_SORT_MODES.has(timelineSort) ? timelineSort : "normal";
+  const sortMode = timelineSortFromSettings({ timelineSort });
   const sections = sortMode === "separate"
     ? [
         {
@@ -1289,6 +1312,7 @@ async function init() {
   watches = data[WATCHES_KEY] || [];
   results = data[RESULTS_KEY] || {};
   settings = data[SETTINGS_KEY] || {};
+  applyTimelinePreferences(settings);
   history = Array.isArray(data[HISTORY_KEY]) ? data[HISTORY_KEY] : [];
   intervalSelect.value = String(refreshSecondsFromSettings(settings));
   resetLiveRefreshTimer();
@@ -1430,13 +1454,15 @@ searchInput.addEventListener("input", () => {
   searchQuery = searchInput.value;
   render();
 });
-timelineEnvSelect.addEventListener("change", () => {
-  timelineEnvironment = timelineEnvSelect.value;
+timelineEnvSelect.addEventListener("change", async () => {
+  timelineEnvironment = timelineEnvironmentFromSettings({ timelineEnvironment: timelineEnvSelect.value });
   render();
+  await saveTimelineFilters();
 });
-timelineSortSelect.addEventListener("change", () => {
-  timelineSort = TIMELINE_SORT_MODES.has(timelineSortSelect.value) ? timelineSortSelect.value : "normal";
+timelineSortSelect.addEventListener("change", async () => {
+  timelineSort = timelineSortFromSettings({ timelineSort: timelineSortSelect.value });
   render();
+  await saveTimelineFilters();
 });
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
@@ -1446,6 +1472,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
   if (changes[SETTINGS_KEY]) {
     settings = changes[SETTINGS_KEY].newValue || {};
+    applyTimelinePreferences(settings);
     intervalSelect.value = String(refreshSecondsFromSettings(settings));
     resetLiveRefreshTimer();
     render();

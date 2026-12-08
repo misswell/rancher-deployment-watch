@@ -29,6 +29,10 @@ import {
   watchesWithDeploymentName,
   isMonitoringPaused,
   settingsWithMonitoringPaused,
+  timelineEnvironmentFromSettings,
+  timelineSortFromSettings,
+  settingsWithTimelineFilters,
+  TIMELINE_SORT_MODES,
   CONFIG_EXPORT_KIND,
   buildConfigExport,
   parseConfigImport,
@@ -413,6 +417,35 @@ test("merges normal and abnormal records using each record's own time", () => {
   );
 });
 
+test("remembers the timeline environment and sort mode between sessions", () => {
+  assert.equal(timelineEnvironmentFromSettings({}), "");
+  assert.equal(timelineEnvironmentFromSettings({ timelineEnvironment: "   " }), "");
+  assert.equal(
+    timelineEnvironmentFromSettings({ timelineEnvironment: "https%3A%2F%2Francher.example.com::prod" }),
+    "https%3A%2F%2Francher.example.com::prod"
+  );
+
+  assert.equal(timelineSortFromSettings({}), "normal", "没有保存过时应回到默认排序");
+  assert.equal(timelineSortFromSettings({ timelineSort: "dense" }), "normal", "非法排序值应回到默认排序");
+  for (const mode of TIMELINE_SORT_MODES) {
+    assert.equal(timelineSortFromSettings({ timelineSort: mode }), mode);
+  }
+
+  const saved = settingsWithTimelineFilters({ refreshSeconds: 30, viewMode: "timeline" }, {
+    environment: " https%3A%2F%2Francher.example.com::prod ",
+    sort: "separate"
+  });
+  assert.equal(saved.refreshSeconds, 30, "保存时间线偏好不应丢失其它设置");
+  assert.equal(saved.viewMode, "timeline");
+  assert.equal(saved.timelineEnvironment, "https%3A%2F%2Francher.example.com::prod");
+  assert.equal(timelineEnvironmentFromSettings(saved), "https%3A%2F%2Francher.example.com::prod");
+  assert.equal(timelineSortFromSettings(saved), "separate");
+
+  const cleared = settingsWithTimelineFilters(saved, { environment: "", sort: "abnormal" });
+  assert.equal("timelineEnvironment" in cleared, false, "选回全部环境时应清掉保存的筛选键");
+  assert.equal(timelineSortFromSettings(cleared), "abnormal");
+});
+
 test("builds environment filter options from displayed Cluster names", () => {
   const watches = [
     {
@@ -578,7 +611,13 @@ test("merges imported watches without losing local names, and replaces only on r
       { ...identity, environment: "旧环境", label: "本机改名", createdAt: "2026-01-01T00:00:00.000Z" },
       localOnly
     ],
-    settings: { rememberLogin: true, viewMode: "compact", refreshSeconds: 300 }
+    settings: {
+      rememberLogin: true,
+      viewMode: "compact",
+      refreshSeconds: 300,
+      timelineEnvironment: "https%3A%2F%2Francher.example.com::prod",
+      timelineSort: "merged"
+    }
   };
   const imported = {
     watches: [{ ...identity, environment: "", label: "文件改名", createdAt: "2026-06-01T00:00:00.000Z" }],
@@ -593,12 +632,20 @@ test("merges imported watches without losing local names, and replaces only on r
   assert.equal(merged.settings.refreshSeconds, 10);
   assert.equal(merged.settings.viewMode, "compact", "文件未导出的设置不应被清空");
   assert.equal(merged.settings.rememberLogin, true);
+  assert.equal(merged.settings.timelineEnvironment, "https%3A%2F%2Francher.example.com::prod");
+  assert.equal(merged.settings.timelineSort, "merged");
 
   const replaced = applyConfigImport(existing, imported, "replace");
   assert.deepStrictEqual(replaced.watches, imported.watches);
   assert.equal(replaced.settings.refreshSeconds, 10);
   assert.equal(replaced.settings.viewMode, undefined);
   assert.equal(replaced.settings.rememberLogin, true, "保持登录与浏览器 Cookie 绑定，不应被导入覆盖");
+  assert.equal(
+    replaced.settings.timelineEnvironment,
+    "https%3A%2F%2Francher.example.com::prod",
+    "时间线范围是本机视图偏好，替换导入时不应被清空"
+  );
+  assert.equal(replaced.settings.timelineSort, "merged", "时间线排序是本机视图偏好，替换导入时不应被清空");
 });
 
 test("names the export file after the export date", () => {
@@ -1537,6 +1584,19 @@ test("declares notifications permission and popup toggle", async () => {
 
   const html = await readFile(new URL("../popup.html", import.meta.url), "utf8");
   assert.doesNotMatch(html, /id="notify-problems"/, "全局通知开关应已移除");
+});
+
+test("restores the last timeline range and sort when the popup reopens", async () => {
+  const html = await readFile(new URL("../popup.html", import.meta.url), "utf8");
+  const js = await readFile(new URL("../popup.js", import.meta.url), "utf8");
+  assert.match(html, /<select id="timeline-environment"/, "时间线工具栏应有环境范围下拉");
+  assert.match(html, /<select id="timeline-sort"/, "时间线工具栏应有排序下拉");
+  for (const mode of TIMELINE_SORT_MODES) {
+    assert.match(html, new RegExp(`<option value="${mode}"`), `排序下拉应包含 ${mode}`);
+  }
+  assert.match(js, /applyTimelinePreferences\(settings\)/, "打开弹窗时应恢复上次的范围与排序");
+  assert.match(js, /settingsWithTimelineFilters\(settings, \{/, "改动范围或排序时应写回本地设置");
+  assert.match(js, /timelineSort = timelineSortFromSettings\(\{ timelineSort: timelineSortSelect\.value \}\)/, "排序下拉应写入规范化后的取值");
 });
 
 test("wires config export and import into the popup", async () => {
