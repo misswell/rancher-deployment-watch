@@ -1,0 +1,36 @@
+{
+  "name": "rancher-mcp",
+  "version": "0.1.0",
+  "description": "Rancher Deployment Watch 的 MCP Server 与本地 Bridge Daemon：通过浏览器扩展的登录态查询与操作 Rancher。",
+  "type": "module",
+  "private": false,
+  "license": "MIT",
+  "bin": {
+    "rancher-mcp": "bin/rancher-mcp.js"
+  },
+  "main": "server/index.js",
+  "engines": {
+    "node": ">=18.17"
+  },
+  "files": [
+    "bin",
+    "server",
+    "daemon",
+    "tools",
+    "security",
+    "config",
+    "client",
+    "shared"
+  ],
+  "scripts": {
+    "start": "node bin/rancher-mcp.js mcp",
+    "bridge": "node bin/rancher-mcp.js bridge start",
+    "status": "node bin/rancher-mcp.js bridge status",
+    "sync-shared": "node scripts/sync-shared.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "ws": "^8.23.1",
+    "zod": "^4.6.7"
+  }
+}
