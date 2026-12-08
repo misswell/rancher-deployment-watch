@@ -198,3 +198,48 @@ test("config storage keeps the pairing key out of exports and enforces 0600", as
   assert.equal(withPermissions.permissions.readOnly, true);
   await rm(dir, { recursive: true, force: true });
 });
+
+test("approval policy module keeps risk levels and decision binding consistent", async () => {
+  const {
+    APPROVAL_TIMEOUT_SECONDS,
+    OPERATION_RISK,
+    RISK_LEVELS,
+    riskLabel,
+    riskLevel,
+    approvalNotice,
+    approvalTimeoutSeconds,
+    assertDecisionBinding,
+    approvalStateHint,
+    operationFingerprint
+  } = await import("../mcp/security/approval.js");
+
+  assert.equal(APPROVAL_TIMEOUT_SECONDS, 120);
+  for (const operation of ["restart", "scale", "image", "pause", "resume", "deletePod", "exec"]) {
+    assert.ok(RISK_LEVELS.includes(riskLevel(operation)), `${operation} 风险等级非法`);
+    assert.ok(riskLabel(operation).length > 4);
+  }
+  assert.equal(riskLevel("image"), "high");
+  assert.equal(riskLevel("pause"), "low");
+  assert.match(approvalNotice("restart"), /审批页|resourceVersion/);
+  assert.equal(approvalTimeoutSeconds({ limits: { approvalTimeoutMs: 60000 } }), 60);
+  assert.equal(approvalTimeoutSeconds({ limits: { approvalTimeoutMs: 1000 * 1000 } }), 600, "审批时限要有上限");
+  assert.equal(approvalTimeoutSeconds({}), 120);
+
+  const digest = "a".repeat(64);
+  assert.equal(assertDecisionBinding({ decision: "approve", operationId: "op-1", digest }, { operationId: "op-1", digest }), true);
+  assert.throws(
+    () => assertDecisionBinding({ decision: "approve", operationId: "op-1", digest: "b".repeat(64) }, { digest }),
+    (error) => error.code === "OPERATION_REJECTED"
+  );
+  assert.throws(
+    () => assertDecisionBinding({ decision: "approve", operationId: "op-2", digest }, { operationId: "op-1" }),
+    (error) => error.code === "OPERATION_REJECTED"
+  );
+  assert.throws(
+    () => assertDecisionBinding({ decision: "yes", operationId: "op-1" }, {}),
+    (error) => error.code === "INVALID_ARGUMENT"
+  );
+  assert.match(approvalStateHint("stale"), /重新发起/);
+  assert.equal(operationFingerprint({ operation: "restart", namespace: "payment", name: "payment-api" }).length, 8);
+  assert.equal(Object.values(OPERATION_RISK).every((value) => RISK_LEVELS.includes(value)), true);
+});

@@ -16,7 +16,7 @@ import {
 } from "../lib/rancher-operations.js";
 import { ApprovalService, approvalStorageKey, approvalPageUrl } from "../lib/mcp-approval.js";
 import { RancherMcpHandlers } from "../lib/mcp-handlers.js";
-import { createApiFactory } from "./fixtures/fake-api.js";
+import { createApiFactory, createFakeApi } from "./fixtures/fake-api.js";
 import * as fixtures from "./fixtures/rancher-data.js";
 
 function handlersFor({ settings = {}, calls = [], approvalService = null, store = null } = {}) {
@@ -509,6 +509,11 @@ test("approved operation executes once and records an audit entry", async () => 
   });
   assert.equal(committed.state, "succeeded");
   assert.equal(calls.filter((call) => call.method === "PATCH").length, 1, "写操作只能执行一次");
+  // 执行后必须回读一次真实状态，而不是只回一个成功标记。
+  assert.ok(committed.result?.after_state, "执行后应回读发布状态");
+  assert.equal(committed.result.after_state.kind, "Deployment");
+  assert.ok(["healthy", "degraded", "progressing", "paused"].includes(committed.result.after_state.status));
+  assert.equal(committed.result.after_state.desired, 3);
 
   await assert.rejects(
     handlers.dispatch("operation.commit", { operationId: preview.operation_id, digest: preview.digest }),
@@ -589,4 +594,46 @@ test("deletePod refuses pods without a controller even after approval", async ()
   });
   assert.equal(committed.state, "succeeded");
   assert.equal(calls.filter((call) => call.method === "DELETE").length, 1);
+});
+
+test("degrades cluster listing gracefully without list permission", async () => {
+  const handlers = new RancherMcpHandlers({
+    getWatches: async () => fixtures.WATCHES,
+    getSettings: async () => ({}),
+    apiFactory: () => {
+      const api = createFakeApi({});
+      api.state.denyClusterList = true;
+      return api;
+    }
+  });
+  const siteId = (await handlers.dispatch("site.list", {})).sites[0].site_id;
+  const clusters = await handlers.dispatch("cluster.list", { siteId, limit: 10 });
+  assert.equal(clusters.permission, "denied");
+  assert.match(clusters.note, /Cluster 列表权限/);
+  assert.equal(clusters.clusters.length, 1, "没有列表权限时退回已监控的 Cluster");
+  assert.equal(clusters.clusters[0].cluster_id, "c-m-prod");
+  assert.equal(clusters.clusters[0].monitored, true);
+
+  const health = await handlers.dispatch("cluster.health", { siteId, clusterId: "c-m-prod" });
+  assert.equal(health.nodes.total, 2);
+  assert.equal(health.nodes.ready, 1);
+});
+
+test("container logs report a missing container as RESOURCE_NOT_FOUND", async () => {
+  const handlers = new RancherMcpHandlers({
+    getWatches: async () => fixtures.WATCHES,
+    getSettings: async () => ({}),
+    apiFactory: () => {
+      const api = createFakeApi({});
+      api.state.missingContainer = "nope";
+      return api;
+    }
+  });
+  const siteId = (await handlers.dispatch("site.list", {})).sites[0].site_id;
+  await assert.rejects(
+    handlers.dispatch("logs.container", {
+      siteId, clusterId: "c-m-prod", namespace: "payment", pod: "payment-api-5d8f9c-abc12", container: "nope"
+    }),
+    (error) => error.code === "RESOURCE_NOT_FOUND" && /nope/.test(error.message)
+  );
 });

@@ -497,3 +497,37 @@ test("terminal session buffers, redacts and honours resize/close", () => {
     assert.equal(session.closed, true);
   });
 });
+
+test("terminal closes itself after the idle timeout", () => {
+  const sent = [];
+  let now = 1000;
+  const fakeSocket = {
+    protocol: "v4.channel.k8s.io",
+    onopen: null,
+    onmessage: null,
+    onerror: null,
+    onclose: null,
+    send: (payload) => sent.push(payload),
+    close: () => { fakeSocket.onclose?.(); }
+  };
+  class FakeWebSocket {
+    constructor() {
+      setTimeout(() => FakeWebSocket.instance?.onopen?.(), 0);
+      FakeWebSocket.instance = fakeSocket;
+      return fakeSocket;
+    }
+  }
+  const session = new TerminalSession({
+    id: "term-idle",
+    url: "wss://example",
+    WebSocketImpl: FakeWebSocket,
+    idleTimeoutMs: 5000,
+    now: () => now
+  });
+  return session.open().then(() => {
+    now = 8000;
+    assert.ok(session.idleFor() >= 5000);
+    session.close();
+    assert.equal(session.closed, true);
+  });
+});

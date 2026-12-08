@@ -14,18 +14,10 @@ import {
   z
 } from "../security/validation.js";
 import { assertPermission, PermissionError } from "../security/permissions.js";
+import { approvalNotice, approvalTimeoutSeconds } from "../security/approval.js";
 import { errorText, jsonResult } from "../server/toolkit.js";
 
 export const APPROVAL_WAIT_TIMEOUT_MS = 150000;
-
-export const OPERATION_RISK_LABELS = {
-  restart: "中风险：触发一次滚动更新，期间可能短暂不可用",
-  scale: "中风险：改变副本数会影响容量与资源占用",
-  image: "高风险：更换镜像会发布新版本",
-  pause: "低风险：暂停后续发布",
-  resume: "低风险：恢复发布",
-  deletePod: "高风险：Pod 会被删除并由控制器重建"
-};
 
 export async function runOperation({ client, config, operation, params }) {
   assertPermission("operation.preview", config);
@@ -55,7 +47,7 @@ function operationTool(server, { client, config }, definition) {
     definition.name,
     {
       title: definition.title,
-      description: `${definition.description}\n\n风险：${OPERATION_RISK_LABELS[definition.operation]}。默认关闭，需在扩展审批页点击确认后才执行；参数摘要与操作绑定，审批 120 秒后失效。`,
+      description: `${definition.description}\n\n${approvalNotice(definition.operation, { timeoutSeconds: approvalTimeoutSeconds(config) })}`,
       inputSchema: definition.inputSchema,
       annotations: {
         title: definition.title,

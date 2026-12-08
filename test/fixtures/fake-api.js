@@ -24,7 +24,9 @@ export function createFakeApi({
     replicaSets: clone(fixtures.REPLICA_SETS),
     eventsCore: clone(fixtures.EVENTS_CORE),
     eventsV1: clone(fixtures.EVENTS_V1),
-    yamlFail: false
+    yamlFail: false,
+    denyClusterList: false,
+    missingContainer: ""
   };
   Object.assign(state, overrides);
 
@@ -55,6 +57,9 @@ export function createFakeApi({
     state,
     async getJson(path) {
       record("GET", path);
+      if (state.denyClusterList && path.startsWith("/api/v1/clusters")) {
+        throw new RancherRequestError("PERMISSION_DENIED", "当前 Rancher 账号没有 Cluster 列表权限");
+      }
       if (path.startsWith("/apis/metrics.k8s.io")) {
         throw new RancherRequestError("RESOURCE_NOT_FOUND", "metrics 不存在");
       }
@@ -103,6 +108,9 @@ export function createFakeApi({
       return JSON.stringify(clone(state.deployment), null, 2);
     },
     async listPage(path, { limit = 500, continueToken = "" } = {}) {
+      if (state.denyClusterList && path.startsWith("/api/v1/clusters")) {
+        throw new RancherRequestError("PERMISSION_DENIED", "当前 Rancher 账号没有 Cluster 列表权限");
+      }
       const items = listForKey(path);
       record("LIST", path);
       return { items: items.slice(0, limit), continueToken: "", remaining: Math.max(0, items.length - limit), count: items.length };
@@ -149,6 +157,9 @@ export function createFakeApi({
     },
     async getPodLogs({ namespace, pod, container, previous = false, limitBytes = 262144 } = {}) {
       record("LOGS", `${namespace}/${pod}${container ? `/${container}` : ""}${previous ? "?previous" : ""}`);
+      if (state.missingContainer && container === state.missingContainer) {
+        throw new RancherRequestError("RESOURCE_NOT_FOUND", `Pod 里没有容器 ${container}`);
+      }
       const source = previous ? fixtures.PREVIOUS_LOG : fixtures.CURRENT_LOG;
       const redacted = redactText(source);
       return {

@@ -1,7 +1,8 @@
 // 工具注册总入口：所有工具都在这里挂到 MCP Server 上。
 
 import { createToolkit } from "./toolkit.js";
-import { registerSiteTools, registerClusterTools } from "../tools/sites.js";
+import { registerSiteTools } from "../tools/sites.js";
+import { registerClusterTools } from "../tools/clusters.js";
 import { registerWorkloadTools } from "../tools/workloads.js";
 import { registerPodTools } from "../tools/pods.js";
 import { registerLogTools } from "../tools/logs.js";

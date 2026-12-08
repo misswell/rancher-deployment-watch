@@ -324,3 +324,48 @@ test("spawns a real daemon process, then stops it", async () => {
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test("extension bridge reconnects by itself after a daemon restart", async () => {
+  const { ExtensionBridge } = await import("../lib/mcp-bridge.js");
+  const port = await getFreePort();
+  let context = await startTestDaemon({ config: testConfig(), port });
+  const { access } = await import("node:fs/promises");
+  const states = [];
+  const WS = (await import("ws")).default;
+  class BrowserLikeWebSocket extends WS {
+    constructor(url, protocols) {
+      super(url, protocols, { headers: { origin: `chrome-extension://${TEST_EXTENSION_ID}` } });
+    }
+  }
+  const bridge = new ExtensionBridge({
+    url: `ws://127.0.0.1:${port}/bridge`,
+    extensionId: TEST_EXTENSION_ID,
+    pairingKey: TEST_KEY,
+    handlers: { dispatch: async () => ({ ok: true }) },
+    WebSocketImpl: BrowserLikeWebSocket,
+    onState: (status) => states.push(status.state),
+    logger: () => {}
+  });
+  try {
+    await bridge.start();
+    const deadline = Date.now() + 5000;
+    while (bridge.state !== "connected" && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.equal(bridge.state, "connected");
+    const socketPath = context.socketPath;
+    await context.daemon.stop({ removePid: true });
+    await access(socketPath).catch(() => {});
+    // 同端口同密钥重新起一个 Daemon，扩展应按退避自己连回来。
+    context = await startTestDaemon({ config: testConfig(), port });
+    const reconnectDeadline = Date.now() + 12000;
+    while (bridge.state !== "connected" && Date.now() < reconnectDeadline) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    assert.equal(bridge.state, "connected", `扩展未自动重连，状态轨迹：${states.join(" → ")}`);
+    assert.ok(states.includes("reconnecting"), "断线后应进入 reconnecting 状态");
+  } finally {
+    bridge.stop();
+    await context.stop();
+  }
+});
