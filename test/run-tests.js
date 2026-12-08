@@ -10,7 +10,9 @@ import {
   watchMatchesQuery,
   compareWatchesByHealth,
   compareWatchesByLastReady,
+  compareWatchesByLastChange,
   nextLastReadyAt,
+  nextLastChangeAt,
   historyEventFor,
   mergeHistory,
   sortedTimeline,
@@ -296,6 +298,100 @@ test("sorts watches by last ready time, newest first", () => {
   ]);
   const ordered = [a, b, c].sort((left, right) => compareWatchesByLastReady(left, right, (watch) => results.get(watch)));
   assert.deepStrictEqual(ordered.map((watch) => watch.deployment), ["b", "a", "c"]);
+});
+
+test("tracks the last status change in both directions", () => {
+  // 首次观测：以本次检查时间为起点。
+  assert.equal(
+    nextLastChangeAt(undefined, { ok: true, status: "healthy", checkedAt: "2026-10-05T00:00:00.000Z" }),
+    "2026-10-05T00:00:00.000Z"
+  );
+
+  const healthy = {
+    ok: true,
+    status: "healthy",
+    checkedAt: "2026-10-05T00:00:00.000Z",
+    lastReadyAt: "2026-10-05T00:00:00.000Z",
+    lastChangeAt: "2026-10-05T00:00:00.000Z"
+  };
+  // 状态没变：保留原来的变化时间。
+  assert.equal(
+    nextLastChangeAt(healthy, { ok: true, status: "healthy", checkedAt: "2026-10-09T00:00:00.000Z" }),
+    "2026-10-05T00:00:00.000Z"
+  );
+  // 正常转异常：刷新为本次检查时间。
+  assert.equal(
+    nextLastChangeAt(healthy, { ok: true, status: "degraded", checkedAt: "2026-10-09T00:00:00.000Z" }),
+    "2026-10-09T00:00:00.000Z"
+  );
+  // 异常转正常：同样刷新。
+  const broken = { ...healthy, status: "degraded", lastChangeAt: "2026-10-07T00:00:00.000Z" };
+  assert.equal(
+    nextLastChangeAt(broken, { ok: true, status: "healthy", checkedAt: "2026-10-10T00:00:00.000Z" }),
+    "2026-10-10T00:00:00.000Z"
+  );
+  // 请求失败按未知状态处理，也算一次变化。
+  assert.equal(
+    nextLastChangeAt(broken, { ok: false, checkedAt: "2026-10-11T00:00:00.000Z" }),
+    "2026-10-11T00:00:00.000Z"
+  );
+  // 旧版本结果没有变化时间时，退回上次就绪时间，排序不会出现空洞。
+  const legacy = { ok: true, status: "healthy", lastReadyAt: "2026-10-02T00:00:00.000Z" };
+  assert.equal(
+    nextLastChangeAt(legacy, { ok: true, status: "healthy", checkedAt: "2026-10-12T00:00:00.000Z" }),
+    "2026-10-02T00:00:00.000Z"
+  );
+});
+
+test("puts the most recent status change first in standard and global views", () => {
+  const a = { deployment: "a" };
+  const b = { deployment: "b" };
+  const c = { deployment: "c" };
+  const d = { deployment: "d" };
+  const results = new Map([
+    [a, { ok: true, status: "healthy", lastReadyAt: "2026-10-01T00:00:00.000Z", lastChangeAt: "2026-10-01T00:00:00.000Z" }],
+    [b, { ok: false, status: "unknown", lastReadyAt: "2026-09-20T00:00:00.000Z", lastChangeAt: "2026-10-10T00:00:00.000Z" }],
+    [c, { ok: true, status: "degraded", lastReadyAt: "2026-09-25T00:00:00.000Z", lastChangeAt: "2026-10-02T00:00:00.000Z" }],
+    [d, { ok: true, status: "healthy", lastReadyAt: "2026-10-11T00:00:00.000Z", lastChangeAt: "2026-10-11T00:00:00.000Z" }]
+  ]);
+  // d 刚从异常恢复正常、b 刚变异常，都排在老状态前面。
+  const ordered = [a, b, c, d].sort((left, right) => compareWatchesByLastChange(left, right, (watch) => results.get(watch)));
+  assert.deepStrictEqual(ordered.map((watch) => watch.deployment), ["d", "b", "c", "a"]);
+
+  // 变化时间相同：退回最近就绪时间。
+  const e = { deployment: "e" };
+  const f = { deployment: "f" };
+  const tie = new Map([
+    [e, { ok: true, status: "degraded", lastReadyAt: "2026-09-01T00:00:00.000Z", lastChangeAt: "2026-10-10T00:00:00.000Z" }],
+    [f, { ok: true, status: "degraded", lastReadyAt: "2026-09-15T00:00:00.000Z", lastChangeAt: "2026-10-10T00:00:00.000Z" }]
+  ]);
+  assert.deepStrictEqual(
+    [f, e].sort((left, right) => compareWatchesByLastChange(left, right, (watch) => tie.get(watch))).map((watch) => watch.deployment),
+    ["f", "e"]
+  );
+
+  // 旧结果没有变化时间：用就绪时间参与排序。
+  const g = { deployment: "g" };
+  const legacy = new Map([
+    [g, { ok: true, status: "healthy", lastReadyAt: "2026-10-12T00:00:00.000Z" }],
+    [d, results.get(d)]
+  ]);
+  assert.deepStrictEqual(
+    [d, g].sort((left, right) => compareWatchesByLastChange(left, right, (watch) => legacy.get(watch))).map((watch) => watch.deployment),
+    ["g", "d"]
+  );
+
+  // 完全没有时间信息：退回健康度排序，异常在前。
+  const healthyWatch = { deployment: "healthy" };
+  const brokenWatch = { deployment: "broken" };
+  const empty = new Map([
+    [healthyWatch, { ok: true, status: "healthy" }],
+    [brokenWatch, { ok: true, status: "degraded" }]
+  ]);
+  assert.deepStrictEqual(
+    [healthyWatch, brokenWatch].sort((left, right) => compareWatchesByLastChange(left, right, (watch) => empty.get(watch))).map((watch) => watch.deployment),
+    ["broken", "healthy"]
+  );
 });
 
 test("turns status changes into timeline events", () => {
@@ -1584,6 +1680,28 @@ test("declares notifications permission and popup toggle", async () => {
 
   const html = await readFile(new URL("../popup.html", import.meta.url), "utf8");
   assert.doesNotMatch(html, /id="notify-problems"/, "全局通知开关应已移除");
+});
+
+test("sorts standard and global cards by the last status change", async () => {
+  const js = await readFile(new URL("../popup.js", import.meta.url), "utf8");
+  const css = await readFile(new URL("../popup.css", import.meta.url), "utf8");
+  assert.match(
+    js,
+    /compareWatchesByLastChange\(left, right, \(watch\) => results\[watchId\(watch\)\]\)/,
+    "标准与全局视图都应按最后变化时间排序"
+  );
+  assert.match(js, /class="change-at"/, "卡片应显示最近一次状态变化时间");
+  assert.match(
+    js,
+    /readyTimeLabel\(result\.lastReadyAt\)/,
+    "就绪时间仍应保留在卡片上"
+  );
+  assert.match(css, /\.change-at\s*\{[^}]*font-size:\s*12px/s, "变化时间应使用与就绪时间一致的次要字号");
+  assert.match(
+    css,
+    /\.compact-mode \.checked, \.compact-mode \.ready-at, \.compact-mode \.change-at\s*\{[^}]*display:\s*none/s,
+    "全局视图保持紧凑，时间行仍然隐藏"
+  );
 });
 
 test("restores the last timeline range and sort when the popup reopens", async () => {

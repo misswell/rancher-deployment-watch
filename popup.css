@@ -332,15 +332,17 @@ dialog::backdrop { background: rgba(19, 28, 43, 0.45); backdrop-filter: blur(2px
 .compact-mode .image-line, .compact-mode .condition-line, .compact-mode details { display: none; }
 .compact-mode .error { padding: 6px; font-size: 12px; }
 .compact-mode .card-footer { padding: 6px 8px; }
-.compact-mode .checked, .compact-mode .ready-at { display: none; }
+.compact-mode .checked, .compact-mode .ready-at, .compact-mode .change-at { display: none; }
 .compact-mode .card-actions { width: 100%; justify-content: flex-end; }
 .compact-mode .rename-watch, .compact-mode .remove-watch { display: none; }
 .compact-mode .card-notify-icon { font-size: 12px; }
 .compact-mode .link-button { font-size: 12px; }
 
-.card-times { display: inline-flex; align-items: baseline; gap: 9px; min-width: 0; }
+.card-times { display: inline-flex; align-items: baseline; gap: 9px; row-gap: 2px; flex-wrap: wrap; min-width: 0; }
 .ready-at { color: #344054; font-size: 12px; white-space: nowrap; }
 .ready-at::before { content: "⏱ "; opacity: 0.55; }
+.change-at { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.change-at::before { content: "⇄ "; opacity: 0.55; }
 
 #content.timeline-mode { padding-top: 2px; }
 .timeline { max-width: 100%; }

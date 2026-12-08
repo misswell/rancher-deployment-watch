@@ -13,6 +13,7 @@ import {
   isMonitoringPaused,
   refreshSecondsFromSettings,
   nextLastReadyAt,
+  nextLastChangeAt,
   historyEventFor,
   mergeHistory,
   clusterDiscoveryUrls,
@@ -428,7 +429,8 @@ async function refreshAndCommit(watch) {
     const previousResults = data[RESULTS_KEY] || {};
     const committed = {
       ...result,
-      lastReadyAt: nextLastReadyAt(previousResults[id], result, result.checkedAt)
+      lastReadyAt: nextLastReadyAt(previousResults[id], result, result.checkedAt),
+      lastChangeAt: nextLastChangeAt(previousResults[id], result, result.checkedAt)
     };
     const results = Object.fromEntries(
       Object.entries({ ...previousResults, [id]: committed })

@@ -8,7 +8,7 @@ import {
   permissionPattern,
   watchId,
   watchMatchesQuery,
-  compareWatchesByLastReady,
+  compareWatchesByLastChange,
   sortTimelineEvents,
   timelineEnvironmentOptions,
   timelineEventsWithTimes,
@@ -193,6 +193,21 @@ function readyTimeLabel(iso) {
   return `就绪 ${text || "刚刚"}`;
 }
 
+function changeTimeLabel(iso) {
+  if (!iso) return "";
+  const text = relativeTime(iso).replace("检查", "").trim();
+  return `变化 ${text || "刚刚"}`;
+}
+
+// 变化时间与就绪时间相同（例如刚恢复正常）时不再重复显示，只在异常变化时补上说明。
+function changeTimeHtml(result) {
+  const changeAt = Date.parse(result.lastChangeAt || "");
+  if (Number.isNaN(changeAt)) return "";
+  const readyAt = Date.parse(result.lastReadyAt || "");
+  if (!Number.isNaN(readyAt) && readyAt >= changeAt) return "";
+  return `<span class="change-at" title="最近一次状态变化时间（正常↔异常都算）">${escapeHtml(changeTimeLabel(result.lastChangeAt))}</span>`;
+}
+
 function timelineTime(iso) {
   const time = Date.parse(iso || "");
   if (Number.isNaN(time)) return "未知时间";
@@ -278,6 +293,7 @@ function cardHtml(watch) {
        <span class="card-times">
          <span class="checked">${relativeTime(result.checkedAt)}</span>
          <span class="ready-at" title="最近一次全部就绪的时间">${escapeHtml(readyTimeLabel(result.lastReadyAt))}</span>
+         ${changeTimeHtml(result)}
        </span>
        <div class="card-actions">
          <button class="link-button open-watch" data-id="${escapeHtml(watchId(watch))}" aria-label="在 Rancher 中打开 ${escapeHtml(displayName)}">打开 Rancher</button>
@@ -516,7 +532,7 @@ function render() {
   const visible = watches
     .filter((watch) => filter === "all" || isProblem(results[watchId(watch)]))
     .filter((watch) => watchMatchesQuery(watch, searchQuery, settings))
-    .sort((left, right) => compareWatchesByLastReady(left, right, (watch) => results[watchId(watch)]));
+    .sort((left, right) => compareWatchesByLastChange(left, right, (watch) => results[watchId(watch)]));
   if (!visible.length) {
     const isSearching = searchQuery.trim();
     content.innerHTML = isSearching
