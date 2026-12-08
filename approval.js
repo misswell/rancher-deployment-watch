@@ -54,7 +54,7 @@ function render(viewModel) {
   el.risk.textContent = RISK_LABELS[viewModel.risk] || viewModel.risk || "未知风险";
   el.risk.className = `risk ${viewModel.risk || "medium"}`;
   el.operation.textContent = OPERATION_LABELS[viewModel.operation] || viewModel.operation;
-  el.site.textContent = viewModel.site?.siteId || "—";
+  el.site.textContent = [viewModel.site?.label, viewModel.site?.siteId].filter(Boolean).join(" / ") || "—";
   el.cluster.textContent = viewModel.clusterId || "—";
   el.namespace.textContent = viewModel.namespace || "—";
   el.kind.textContent = viewModel.resourceKind || "—";
