@@ -129,6 +129,10 @@ export class BridgeClient {
             continue;
           }
           if (frame?.type === "hello-ok") {
+            if (frame.error) {
+              fail(frame.error.code || "BRIDGE_UNPAIRED", frame.error.message || "Bridge 拒绝了握手");
+              continue;
+            }
             this.sessionId = frame.sessionId || "";
             this.connected = true;
             settled = true;

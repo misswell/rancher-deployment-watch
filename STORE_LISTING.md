@@ -10,7 +10,7 @@
 
 ### 简短说明
 
-集中监控多个 Rancher Cluster 中指定 Deployment 与 Pod 的状态，支持按就绪时间排序、历史时间线、异常筛选、紧凑全局视图和定时刷新。
+集中监控多个 Rancher Cluster 中指定 Deployment 与 Pod 的状态，支持按就绪时间排序、历史时间线、异常筛选、紧凑全局视图和定时刷新；可选本机 MCP 桥接，让 AI 客户端在用户确认后查询与运维 Rancher。
 
 ### 详细说明
 
@@ -33,7 +33,17 @@ Rancher Deployment Watch 用于集中查看多个 Rancher Cluster 中指定 Depl
 
 使用前请先在 Chrome 中登录目标 Rancher。添加监控、导入配置或使用发现服务时，扩展会按站点请求访问权限，并仅调用 Rancher Kubernetes 代理 API 读取工作负载列表与状态。
 
-## 新版本更新说明（0.5.5）
+## 新版本更新说明（0.6.0）
+
+- 新增可选的本机 MCP 桥接：Codex、Claude Code、Cursor 等 AI 客户端可以通过 stdio 连接本地 MCP Server，用自然语言查询 Rancher；
+- 查询覆盖站点、Cluster、Namespace、Deployment/StatefulSet/DaemonSet/Job/CronJob、Pod、Node、Service、Ingress、Events、YAML 与日志（默认 200 行、最多 2000 行、256 KiB 上限）；
+- 日志在扩展侧自动脱敏（Authorization、Bearer、JWT、云平台密钥、连接串密码、私钥块）；
+- 运维操作默认关闭：重启 Deployment、扩缩容、更新镜像、暂停/恢复、删除 Pod 需要在扩展审批窗口中确认，审批绑定参数摘要、120 秒过期，执行前校验 resourceVersion；
+- 新增扩展设置页：MCP 开关、配对密钥、Bridge 连接状态、AI 权限分级与操作记录；
+- 配对密钥只存本机（扩展存储 + 0600 配置文件），不进导出配置；Bridge 只监听 127.0.0.1，校验 Origin、扩展 ID、Host 与 HMAC 证明；
+- 不安装 MCP Server 时，原有监控功能完全不受影响。
+
+## 0.5.5
 
 - 标准与全局视图改为按最近一次状态变化时间排序：Pod 由正常变异常、或由异常恢复正常，都会把该 Deployment 提到最前面；
 - 变化时间相同时按最近一次就绪时间排序，旧数据没有变化时间时用就绪时间兜底；

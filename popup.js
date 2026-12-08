@@ -1466,6 +1466,14 @@ intervalSelect.addEventListener("change", async () => {
     summary.textContent = `刷新间隔保存失败：${error?.message || "无法写入本地存储"}`;
   }
 });
+// MCP 设置入口：打开扩展的 options 页（MCP 开关、配对密钥、AI 权限与操作记录）。
+const mcpSettingsButton = document.querySelector("#mcp-settings");
+if (mcpSettingsButton) {
+  mcpSettingsButton.addEventListener("click", () => {
+    chrome.runtime.openOptionsPage?.();
+  });
+}
+
 searchInput.addEventListener("input", () => {
   searchQuery = searchInput.value;
   render();

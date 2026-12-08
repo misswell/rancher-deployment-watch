@@ -2,17 +2,28 @@
   "manifest_version": 3,
   "minimum_chrome_version": "122",
   "name": "Rancher Deployment Watch",
-  "version": "0.5.5",
-  "description": "集中查看多个 Rancher Cluster 中指定 Deployment 的运行状态，支持异常浏览器通知。",
+  "version": "0.6.0",
+  "description": "集中查看多个 Rancher Cluster 中指定 Deployment 的运行状态，支持异常浏览器通知与 MCP（AI 运维）桥接。",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
-  "permissions": ["activeTab", "alarms", "notifications", "storage"],
-  "optional_permissions": ["cookies"],
-  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "permissions": [
+    "activeTab",
+    "alarms",
+    "notifications",
+    "storage"
+  ],
+  "optional_permissions": [
+    "cookies"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*",
+    "http://127.0.0.1/*"
+  ],
   "background": {
     "service_worker": "background.js",
     "type": "module"
@@ -24,5 +35,9 @@
       "16": "icons/icon16.png",
       "32": "icons/icon32.png"
     }
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
   }
 }

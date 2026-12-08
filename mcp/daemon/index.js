@@ -111,6 +111,22 @@ export class BridgeDaemon {
 
   async handleRequest(method, params, meta = {}) {
     this.lastActivityAt = this.now();
+    // bridge.status 先由 Daemon 自己回答：状态探测不能依赖扩展是否在线。
+    if (method === "bridge.status") {
+      const local = this.status();
+      if (!this.wsServer?.connected) {
+        return { ...local, extension: { connected: false }, permissions: this.config.permissions || {} };
+      }
+      try {
+        const extension = await this.wsServer.forward("bridge.status", {}, {
+          clientName: meta.clientName || "",
+          timeoutMs: 5000
+        });
+        return { ...local, extension, permission: this.config.permissions || {} };
+      } catch {
+        return { ...local, extension: { connected: false }, permissions: this.config.permissions || {} };
+      }
+    }
     const mutating = isMutatingMethod(method);
     const timeoutMs = timeoutForMethod(method);
     try {

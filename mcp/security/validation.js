@@ -94,3 +94,5 @@ export function parseToolArgs(schema, args) {
   }
   return parsed.data;
 }
+
+export { z };

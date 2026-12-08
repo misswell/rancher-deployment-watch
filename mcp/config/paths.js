@@ -57,7 +57,14 @@ export function socketPath({ platform = process.platform, env = process.env, hom
   if (platform === "linux" && env.XDG_RUNTIME_DIR) {
     return path.join(env.XDG_RUNTIME_DIR, `${APP_DIR_NAME}-bridge.sock`);
   }
-  return path.join(configDir({ platform, env, home }), "bridge.sock");
+  const candidate = path.join(configDir({ platform, env, home }), "bridge.sock");
+  // macOS/Linux 的 Unix Domain Socket 路径上限约 104 字节：过长时退回 /tmp 下的短路径。
+  if (candidate.length > 100) {
+    let uid = "user";
+    try { uid = String(os.userInfo().uid); } catch { /* 取不到 uid 时用固定名 */ }
+    return path.join(os.tmpdir(), `${APP_DIR_NAME}-${uid}`, "bridge.sock");
+  }
+  return candidate;
 }
 
 export function socketDir(socketFile) {

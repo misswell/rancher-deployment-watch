@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>AI 运维操作审批</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f7f8fa;
+      --card: #ffffff;
+      --text: #1d2230;
+      --muted: #6d7686;
+      --line: #e2e6ee;
+      --accent: #2f6feb;
+      --danger: #c0392b;
+      --warn: #b26a00;
+      --ok: #1f8b4c;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #15181f;
+        --card: #1e222b;
+        --text: #e8ebf1;
+        --muted: #98a1b0;
+        --line: #2f3543;
+      }
+    }
+    body {
+      margin: 0;
+      padding: 18px;
+      background: var(--bg);
+      color: var(--text);
+      font: 13px/1.6 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+    h1 { font-size: 16px; margin: 0 0 6px; }
+    .risk { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+    .risk.low { background: rgba(31, 139, 76, 0.14); color: var(--ok); }
+    .risk.medium { background: rgba(178, 106, 0, 0.16); color: var(--warn); }
+    .risk.high { background: rgba(192, 57, 43, 0.16); color: var(--danger); }
+    dl { display: grid; grid-template-columns: 110px 1fr; gap: 4px 10px; margin: 12px 0; }
+    dt { color: var(--muted); }
+    dd { margin: 0; word-break: break-all; }
+    .diff { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0; }
+    .diff > div { background: rgba(127, 127, 127, 0.08); border-radius: 8px; padding: 10px; }
+    .diff h3 { font-size: 12px; color: var(--muted); margin: 0 0 6px; font-weight: 500; }
+    pre { margin: 0; white-space: pre-wrap; word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+    .actions { display: flex; gap: 10px; margin-top: 14px; }
+    button { flex: 1; padding: 10px; border-radius: 9px; border: 1px solid var(--line); background: transparent; color: var(--text); font-size: 13px; cursor: pointer; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+    button.danger { color: var(--danger); border-color: var(--danger); }
+    .foot { color: var(--muted); font-size: 12px; margin-top: 12px; }
+    .state { color: var(--muted); font-size: 12px; }
+  </style>
+</head>
+<body>
+<div class="card">
+  <h1 id="title">AI 运维操作审批</h1>
+  <div>
+    <span class="risk" id="risk">—</span>
+    <span class="state" id="countdown"></span>
+  </div>
+  <dl>
+    <dt>操作</dt><dd id="operation">—</dd>
+    <dt>Rancher 站点</dt><dd id="site">—</dd>
+    <dt>Cluster</dt><dd id="cluster">—</dd>
+    <dt>Namespace</dt><dd id="namespace">—</dd>
+    <dt>资源类型</dt><dd id="kind">—</dd>
+    <dt>资源名称</dt><dd id="name">—</dd>
+    <dt>resourceVersion</dt><dd id="rv">—</dd>
+    <dt>参数摘要</dt><dd id="digest">—</dd>
+  </dl>
+  <div class="diff">
+    <div><h3>修改前</h3><pre id="before">—</pre></div>
+    <div><h3>修改后</h3><pre id="after">—</pre></div>
+  </div>
+  <div><h3 style="font-size:12px;color:var(--muted);margin:0 0 6px;font-weight:500">操作说明</h3><pre id="summary">—</pre></div>
+  <div class="actions">
+    <button id="reject" class="danger">拒绝</button>
+    <button id="approve" class="primary">确认执行</button>
+  </div>
+  <p class="foot" id="foot">审批与参数摘要绑定，120 秒后失效。确认后执行前会再次校验 resourceVersion，资源已变化则要求重新发起。</p>
+</div>
+<script type="module" src="approval.js"></script>
+</body>
+</html>

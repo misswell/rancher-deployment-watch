@@ -35,6 +35,11 @@ import {
   DISCOVERY_MAX_PAGES,
   DISCOVERY_NAMESPACE_CONCURRENCY
 } from "./lib/rancher.js";
+import { RancherApiClient } from "./lib/rancher-api.js";
+import { RancherMcpHandlers } from "./lib/mcp-handlers.js";
+import { ApprovalService } from "./lib/mcp-approval.js";
+import { ExtensionBridge, BRIDGE_STATUS_STORAGE_KEY } from "./lib/mcp-bridge.js";
+import { mcpSettingsFromSettings, MCP_SETTINGS_KEY, MCP_PAIRING_STORAGE_KEY } from "./lib/mcp-settings.js";
 
 const ALARM_NAME = "refresh-deployments";
 const RANCHER_SESSION_COOKIE = "R_SESS";
@@ -524,6 +529,17 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   else if (message?.type === "discover-deployments") {
     response = discoverDeployments(message.baseUrl, message.clusterId, message.namespaces || []);
   }
+  else if (message?.type === "mcp-bridge-status") response = Promise.resolve(mcpBridgeStatus());
+  else if (message?.type === "mcp-bridge-restart") response = restartMcpBridge();
+  else if (message?.type === "mcp-bridge-stop") response = stopMcpBridge().then(() => ({ ok: true }));
+  else if (message?.type === "mcp-approval-decision") {
+    response = Promise.resolve(approvalService.decide({
+      operationId: message.operationId,
+      decision: message.decision,
+      digest: message.digest
+    }));
+  }
+  else if (message?.type === "mcp-pairing-key-status") response = Promise.resolve(mcpPairingKeyStatus());
   else return false;
 
   response.then(sendResponse).catch((error) => {
@@ -533,3 +549,150 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 });
 
 ensureCookieListener();
+
+// ——————————————————————————————————————————————
+// MCP Bridge：浏览器里的扩展主动连本机 Bridge Daemon，MCP 请求从这里进入 Rancher。
+// ——————————————————————————————————————————————
+
+const MCP_KEEPALIVE_ALARM = "mcp-bridge-keepalive";
+const MCP_BRIDGE_STATE_IDLE = "stopped";
+
+const approvalService = new ApprovalService({ chromeApi: chrome, openWindow: true });
+let mcpBridge = null;
+
+function mcpStore() {
+  return {
+    get: async (key) => (await chrome.storage.local.get(key))[key],
+    set: async (key, value) => chrome.storage.local.set({ [key]: value })
+  };
+}
+
+const mcpHandlers = new RancherMcpHandlers({
+  getWatches: async () => (await storageGet([WATCHES_KEY]))[WATCHES_KEY] || [],
+  getSettings: async () => (await storageGet([SETTINGS_KEY]))[SETTINGS_KEY] || {},
+  apiFactory: (baseUrl, clusterId) => new RancherApiClient({ baseUrl, clusterId }),
+  consoleOpener: async (url) => {
+    try {
+      await chrome.tabs.create({ url });
+      return { opened: true };
+    } catch (error) {
+      return { opened: false, error: error?.message || "无法打开标签页" };
+    }
+  },
+  approvalService,
+  store: mcpStore(),
+  WebSocketImpl: globalThis.WebSocket,
+  now: () => Date.now(),
+  onTerminalOutput: (event) => {
+    mcpBridge?.sendEvent?.("terminal.output", event);
+  }
+});
+
+async function readMcpRuntime() {
+  const data = await storageGet([SETTINGS_KEY]);
+  const keyData = await chrome.storage.local.get(MCP_PAIRING_STORAGE_KEY);
+  return {
+    settings: mcpSettingsFromSettings(data[SETTINGS_KEY] || {}),
+    pairingKey: typeof keyData[MCP_PAIRING_STORAGE_KEY] === "string" ? keyData[MCP_PAIRING_STORAGE_KEY] : ""
+  };
+}
+
+async function publishBridgeState(state) {
+  const status = {
+    ...(mcpBridge?.status?.() || { state: MCP_BRIDGE_STATE_IDLE, connected: false }),
+    ...state,
+    updatedAt: Date.now()
+  };
+  await chrome.storage.local.set({ [BRIDGE_STATUS_STORAGE_KEY]: status });
+  return status;
+}
+
+function mcpBridgeStatus() {
+  if (!mcpBridge) {
+    return { state: MCP_BRIDGE_STATE_IDLE, connected: false, clients: 0, lastError: "" };
+  }
+  return mcpBridge.status();
+}
+
+async function stopMcpBridge() {
+  if (mcpBridge) {
+    try { mcpBridge.stop(); } catch { /* 已停止 */ }
+    mcpBridge = null;
+  }
+  try { await chrome.alarms.clear(MCP_KEEPALIVE_ALARM); } catch { /* 无 alarm 权限时忽略 */ }
+  await publishBridgeState({ state: MCP_BRIDGE_STATE_IDLE, connected: false });
+}
+
+async function ensureMcpBridge() {
+  const { settings, pairingKey } = await readMcpRuntime();
+  if (!settings.enabled) {
+    await stopMcpBridge();
+    return mcpBridgeStatus();
+  }
+  if (!pairingKey) {
+    await publishBridgeState({
+      state: "unpaired",
+      connected: false,
+      lastError: "还没有配对密钥：执行 rancher-mcp init 后在 MCP 设置页粘贴"
+    });
+    return mcpBridgeStatus();
+  }
+  if (mcpBridge && ["connected", "connecting", "reconnecting"].includes(mcpBridge.state)) {
+    return mcpBridgeStatus();
+  }
+  if (mcpBridge) mcpBridge.stop();
+  mcpBridge = new ExtensionBridge({
+    url: settings.bridgeUrl,
+    extensionId: chrome.runtime.id,
+    pairingKey,
+    handlers: mcpHandlers,
+    storage: chrome.storage.local,
+    clientVersion: chrome.runtime.getManifest().version,
+    onState: (status) => {
+      chrome.storage.local.set({ [BRIDGE_STATUS_STORAGE_KEY]: { ...status, updatedAt: Date.now() } });
+    },
+    logger: (scope, message) => console.debug(`[mcp-bridge] ${scope}`, message || "")
+  });
+  await mcpBridge.start();
+  try {
+    chrome.alarms.create(MCP_KEEPALIVE_ALARM, { periodInMinutes: 0.5 });
+  } catch { /* 无 alarm 权限时忽略 */ }
+  return mcpBridgeStatus();
+}
+
+async function restartMcpBridge() {
+  await stopMcpBridge();
+  return ensureMcpBridge();
+}
+
+async function mcpPairingKeyStatus() {
+  const keyData = await chrome.storage.local.get(MCP_PAIRING_STORAGE_KEY);
+  const key = keyData[MCP_PAIRING_STORAGE_KEY];
+  return {
+    configured: typeof key === "string" && key.length >= 32,
+    length: typeof key === "string" ? key.length : 0
+  };
+}
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name !== MCP_KEEPALIVE_ALARM) return;
+  // Service Worker 被回收后，靠这个闹钟把 Bridge 重新拉起来。
+  ensureMcpBridge().catch((error) => console.warn("恢复 MCP Bridge 失败", error?.message || error));
+});
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local") return;
+  if (changes[MCP_PAIRING_STORAGE_KEY] || changes[SETTINGS_KEY]) {
+    restartMcpBridge().catch((error) => console.warn("重连 MCP Bridge 失败", error?.message || error));
+  }
+});
+
+chrome.runtime.onInstalled.addListener(() => {
+  ensureMcpBridge().catch((error) => console.warn("启动 MCP Bridge 失败", error?.message || error));
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  ensureMcpBridge().catch((error) => console.warn("启动 MCP Bridge 失败", error?.message || error));
+});
+
+ensureMcpBridge().catch((error) => console.warn("启动 MCP Bridge 失败", error?.message || error));

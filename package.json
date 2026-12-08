@@ -1,9 +1,17 @@
 {
   "name": "rancher-deployment-watch",
-  "version": "0.5.5",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node test/run-tests.js"
-  }
+    "test": "node test/run-tests.js",
+    "sync-shared": "node mcp/scripts/sync-shared.js",
+    "mcp": "node mcp/bin/rancher-mcp.js mcp"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "ws": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "description": "集中查看多个 Rancher Cluster 中指定 Deployment 的运行状态，并为 AI 客户端提供本机 MCP 桥接。"
 }

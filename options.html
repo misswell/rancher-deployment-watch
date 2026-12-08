@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>Rancher Deployment Watch — 设置</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f5f6f8;
+      --card: #ffffff;
+      --text: #1f2430;
+      --muted: #6b7383;
+      --line: #dfe3ea;
+      --accent: #2f6feb;
+      --danger: #c0392b;
+      --ok: #1f8b4c;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #171a21;
+        --card: #20242d;
+        --text: #e6e9ef;
+        --muted: #9aa3b2;
+        --line: #313745;
+      }
+    }
+    body {
+      margin: 0;
+      padding: 24px;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.6 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    main { max-width: 760px; margin: 0 auto; display: grid; gap: 16px; }
+    header { display: flex; align-items: baseline; justify-content: space-between; }
+    h1 { font-size: 20px; margin: 0; }
+    .version { color: var(--muted); font-size: 12px; }
+    section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+    h2 { font-size: 15px; margin: 0 0 12px; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px dashed var(--line); }
+    .row:last-child { border-bottom: 0; }
+    .row .label { color: var(--muted); }
+    .row strong { font-variant-numeric: tabular-nums; }
+    label.switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+    .secret-input {
+      width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+      background: transparent; color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+      -webkit-text-security: disc;
+    }
+    button {
+      padding: 6px 14px; border-radius: 8px; border: 1px solid var(--line);
+      background: var(--card); color: var(--text); cursor: pointer;
+    }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.danger { color: var(--danger); }
+    .status { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+    .dot.ok { background: var(--ok); }
+    .dot.bad { background: var(--danger); }
+    .hint { color: var(--muted); font-size: 12px; margin-top: 8px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+    th { color: var(--muted); font-weight: 500; }
+    .empty { color: var(--muted); font-size: 12px; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Rancher Deployment Watch</h1>
+    <span class="version" id="version"></span>
+  </header>
+
+  <section>
+    <h2>MCP Bridge</h2>
+    <div class="row">
+      <span class="label">启用 MCP</span>
+      <label class="switch"><input type="checkbox" id="mcp-enabled" /> 允许本机 AI 客户端连接</label>
+    </div>
+    <div class="row">
+      <span class="label">连接状态</span>
+      <span class="status"><span class="dot" id="bridge-dot"></span><span id="bridge-state">未连接</span></span>
+    </div>
+    <div class="row"><span class="label">Local Bridge</span><strong id="bridge-url">—</strong></div>
+    <div class="row"><span class="label">MCP Clients</span><strong id="bridge-clients">0</strong></div>
+    <div class="row"><span class="label">Last Connected</span><strong id="bridge-last">—</strong></div>
+    <div class="row"><span class="label">错误</span><span id="bridge-error" class="hint">—</span></div>
+    <div class="actions" style="margin-top:12px">
+      <button id="reconnect">重新连接</button>
+      <button id="request-local" class="primary">授权本地连接</button>
+    </div>
+    <p class="hint">本地连接权限仅用于 127.0.0.1 的 WebSocket 心跳；Rancher 请求仍由扩展带 Cookie 发起。</p>
+  </section>
+
+  <section>
+    <h2>配对密钥</h2>
+    <div class="row"><span class="label">状态</span><span id="pairing-state">未配置</span></div>
+    <input class="secret-input" id="pairing-key" placeholder="粘贴 rancher-mcp init 输出的 64 位密钥" autocomplete="off" spellcheck="false" />
+    <div class="actions" style="margin-top:12px">
+      <button id="save-pairing" class="primary">保存密钥</button>
+      <button id="clear-pairing" class="danger">清除密钥</button>
+    </div>
+    <p class="hint">密钥只保存在本机扩展存储与 Daemon 配置文件（0600），不会进入配置导出文件，也不会出现在 URL 或日志里。</p>
+  </section>
+
+  <section>
+    <h2>AI 权限</h2>
+    <div class="row">
+      <span class="label">只读查询（查询、日志、Events）</span>
+      <label class="switch"><input type="checkbox" checked disabled /> 始终开启</label>
+    </div>
+    <div class="row">
+      <span class="label">运维操作（重启 / 扩缩容 / 更新镜像 / 删除 Pod）</span>
+      <label class="switch"><input type="checkbox" id="perm-operations" /> 每次仍需审批</label>
+    </div>
+    <div class="row">
+      <span class="label">Terminal Exec（容器内命令与交互式终端）</span>
+      <label class="switch"><input type="checkbox" id="perm-terminal" /> 每次仍需审批</label>
+    </div>
+    <p class="hint">权限等级在 Daemon 与扩展侧各校验一次；AI 无法在对话里自称已获授权。</p>
+  </section>
+
+  <section>
+    <h2>已授权 Rancher 站点</h2>
+    <div id="sites" class="hint">—</div>
+  </section>
+
+  <section>
+    <h2>操作记录</h2>
+    <table>
+      <thead><tr><th>时间</th><th>客户端</th><th>工具</th><th>目标</th><th>审批</th><th>结果</th></tr></thead>
+      <tbody id="audit-rows"></tbody>
+    </table>
+    <div id="audit-empty" class="empty">暂无记录</div>
+  </section>
+</main>
+<script type="module" src="options.js"></script>
+</body>
+</html>

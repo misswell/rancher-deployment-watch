@@ -82,6 +82,10 @@ function OPTIONAL_STRING(max = STRING_MAX, extra = {}) {
   return { type: "string", min: 1, max, optional: true, ...extra };
 }
 
+function OPTIONAL_INT(min, max) {
+  return { type: "integer", min, max, optional: true };
+}
+
 function INT(min, max, fallback = undefined) {
   const shape = { type: "integer", min, max };
   if (fallback !== undefined) {
@@ -162,7 +166,7 @@ const LOG_PARAMS = {
   previous: BOOL(false),
   timestamps: BOOL(true),
   tailLines: INT(1, 2000, 200),
-  sinceSeconds: INT(1, 86400, undefined),
+  sinceSeconds: OPTIONAL_INT(1, 86400),
   limitBytes: INT(1024, 2097152, 262144)
 };
 
@@ -363,7 +367,7 @@ export const BRIDGE_METHODS = {
       operation: ENUM(...OPERATION_KINDS),
       name: resourceName(),
       container: OPTIONAL_STRING(253),
-      replicas: INT(0, 500, undefined),
+      replicas: OPTIONAL_INT(0, 500),
       image: OPTIONAL_STRING(512),
       currentImage: OPTIONAL_STRING(512)
     }
@@ -701,9 +705,17 @@ export function validateEnvelope(raw) {
       return { ok: false, error: bridgeError("INVALID_ARGUMENT", "requestId 非法") };
     }
   }
-  if (raw.type === "hello" || raw.type === "hello-challenge" || raw.type === "hello-ok") {
+  if (raw.type === "hello" || raw.type === "hello-challenge") {
     if (typeof raw.nonce !== "string" || raw.nonce.length < 8 || raw.nonce.length > 128) {
       return { ok: false, error: bridgeError("INVALID_ARGUMENT", "nonce 非法") };
+    }
+  }
+  if (raw.type === "hello-ok") {
+    if (typeof raw.sessionId !== "string" || raw.sessionId.length > 128) {
+      return { ok: false, error: bridgeError("INVALID_ARGUMENT", "sessionId 非法") };
+    }
+    if (!raw.error && (!raw.capabilities || typeof raw.capabilities !== "object")) {
+      return { ok: false, error: bridgeError("INVALID_ARGUMENT", "capabilities 缺失") };
     }
   }
   if (raw.type === "event" && !BRIDGE_EVENTS.includes(raw.event)) {

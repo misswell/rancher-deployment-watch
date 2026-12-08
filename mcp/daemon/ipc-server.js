@@ -20,6 +20,8 @@ import { createChallenge, PairingAuthority } from "../security/authentication.js
 import { PermissionError, assertPermission } from "../security/permissions.js";
 import { decodeLines, encodeFrame } from "./protocol.js";
 
+const PROBE_CLIENTS = new Set(["rancher-mcp-probe", "rancher-mcp-probe-status"]);
+
 export class IpcServer {
   constructor({
     socketPath,
@@ -50,12 +52,13 @@ export class IpcServer {
   }
 
   get clientCount() {
-    return [...this.clients].filter((client) => client.ready).length;
+    // 状态探测用的短连接不算真实 MCP 客户端。
+    return [...this.clients].filter((client) => client.ready && !PROBE_CLIENTS.has(client.clientName)).length;
   }
 
   clientSummary() {
     return [...this.clients]
-      .filter((client) => client.ready)
+      .filter((client) => client.ready && !PROBE_CLIENTS.has(client.clientName))
       .map((client) => ({
         clientName: client.clientName,
         clientVersion: client.clientVersion,

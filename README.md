@@ -81,6 +81,166 @@ Deployment 较多时切换到"全局"视图，可在同一屏查看五列紧凑�
 }
 ```
 
+## MCP（AI 运维）
+
+扩展可以在本机提供一个 MCP Server，让 Codex、Claude Code、Cursor 这类支持 MCP 的 AI 客户端用自然语言查询 Rancher，并在用户逐次确认后执行重启、扩缩容、更新镜像、删除 Pod 等操作。
+
+### 三层结构
+
+```text
+AI 客户端（Codex / Claude Code / Cursor）
+   │ stdio
+MCP Server（mcp/，每个客户端一个进程，可同时存在多个）
+   │ 本机 Unix Socket / Windows 命名管道
+Bridge Daemon（单例，127.0.0.1:17381/bridge，只监听本机回环）
+   │ WebSocket
+Chrome 扩展（Rancher 登录 Cookie 只在这里使用）
+   │ Rancher API
+Rancher / Kubernetes
+```
+
+- 扩展仍然是唯一发起 Rancher 请求的一方，Cookie 不离开浏览器。
+- MCP Server 不含任何 Rancher 凭据，只把方法名和参数发给 Daemon。
+- Daemon 只做转发与审计；多个 AI 客户端共用同一个扩展，互不影响。
+
+### 安装
+
+扩展本身不依赖 MCP，单独使用不受影响。需要 AI 运维时：
+
+```bash
+cd rancher-deployment-watch/mcp
+npm install
+npm link          # 可选：把 rancher-mcp 暴露到 PATH
+```
+
+也可以直接用绝对路径调用：`node <仓库>/mcp/bin/rancher-mcp.js mcp`。
+
+### 初始化与配对
+
+```bash
+rancher-mcp init                       # 生成 256-bit 配对密钥，打印配置文件路径
+rancher-mcp init --extension-id <id>    # 可选：绑定单个扩展 ID
+```
+
+把打印出来的密钥粘贴到扩展：**点弹窗右上角的 🤖 按钮（或 chrome://extensions 里的“扩展选项”）→ MCP 设置 → 配对密钥 → 保存密钥**，然后打开「启用 MCP」。
+
+首次启用时按提示授予 `http://127.0.0.1/*` 的本地连接权限。扩展会在后台自动连接 Daemon，20 秒一次心跳，断线后按 1 秒 → 30 秒指数退避重连。
+
+常用命令：
+
+```bash
+rancher-mcp bridge start        # 启动 Daemon（MCP Server 也会自动拉起）
+rancher-mcp bridge status       # 查看 Daemon / 扩展连接 / MCP 客户端数量
+rancher-mcp bridge logs         # 查看 Daemon 日志尾部
+rancher-mcp bridge stop
+rancher-mcp token rotate        # 轮换配对密钥，旧密钥立即失效
+rancher-mcp token revoke        # 撤销配对
+rancher-mcp config --show       # 查看配置（不含配对密钥）
+rancher-mcp doctor              # 自检：配置权限、Socket、Daemon、扩展连接
+rancher-mcp tools               # 列出全部工具
+```
+
+### AI 客户端配置
+
+Codex（`~/.codex/config.toml`）：
+
+```toml
+[mcp_servers.rancher]
+command = "rancher-mcp"
+args = ["mcp"]
+```
+
+Claude Code：
+
+```bash
+claude mcp add rancher -- rancher-mcp mcp
+```
+
+或 `~/.claude.json`：
+
+```json
+{
+  "mcpServers": {
+    "rancher": {
+      "command": "rancher-mcp",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Cursor（`~/.cursor/mcp.json`）：
+
+```json
+{
+  "mcpServers": {
+    "rancher": {
+      "command": "rancher-mcp",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+没有 `npm link` 时把 `command` 换成 `node`，`args` 换成 `["/绝对路径/mcp/bin/rancher-mcp.js", "mcp"]`。
+
+### 权限分层
+
+| 权限 | 默认 | 覆盖 |
+|---|---|---|
+| Read Only | 开启（不可关闭） | 站点、Cluster、Namespace、工作负载、Pod、Node、Service、Ingress、日志、Events、YAML、控制台跳转 |
+| Operations | 关闭 | 重启、扩缩容、更新镜像、暂停/恢复、删除 Pod |
+| Terminal Exec | 关闭 | 容器内命令执行与交互式终端 |
+
+- 权限在扩展设置页与 Daemon 配置里各校验一次，AI 无法在对话里自称「已获授权」。
+- 每个写操作都会弹出独立的审批窗口，显示站点、Cluster、Namespace、资源、当前值、目标值、风险等级和参数摘要；默认 120 秒过期。
+- 审批与参数摘要绑定：确认后参数被换掉会直接拒绝。执行前重新读取 `resourceVersion`，资源已变化返回 `STALE_RESOURCE`。
+- 不确定是否执行成功的写操作只查询状态，不会自动重发。
+
+### 工具列表（按用途）
+
+查询：`rancher_list_sites`、`rancher_get_site`、`rancher_list_clusters`、`rancher_get_cluster`、`rancher_list_namespaces`、`rancher_get_cluster_health`、`rancher_list_workloads`、`rancher_get_workload`、`rancher_list_deployments`、`rancher_list_statefulsets`、`rancher_list_daemonsets`、`rancher_list_jobs`、`rancher_list_cronjobs`、`rancher_get_rollout_status`、`rancher_get_rollout_history`、`rancher_list_pods`、`rancher_get_pod`、`rancher_list_containers`、`rancher_get_pod_conditions`、`rancher_get_pod_restart_history`、`rancher_get_pod_events`、`rancher_list_events`、`rancher_get_resource_events`、`rancher_get_recent_warning_events`、`rancher_list_nodes`、`rancher_get_node`、`rancher_get_node_metrics`、`rancher_list_services`、`rancher_list_ingresses`、`rancher_list_endpoints`、`rancher_get_resource_yaml`、`rancher_open_console`、`rancher_bridge_status`。
+
+日志：`rancher_get_pod_logs`、`rancher_get_container_logs`、`rancher_get_previous_logs`、`rancher_get_recent_errors`（默认最近 200 行、最多 2000 行、默认 256 KiB，返回是否截断，并在扩展侧脱敏）。
+
+运维：`rancher_restart_deployment`、`rancher_scale_deployment`、`rancher_update_deployment_image`、`rancher_pause_deployment`、`rancher_resume_deployment`、`rancher_delete_pod`、`rancher_get_operation_status`。
+
+容器：`rancher_exec_command`、`rancher_exec_capabilities`、`rancher_terminal_start`、`rancher_terminal_write`、`rancher_terminal_read`、`rancher_terminal_resize`、`rancher_terminal_close`。
+
+资源：`rancher://sites`、`rancher://sites/{siteId}/clusters`、`.../namespaces`、`.../deployments`、`.../pods`。
+
+提示词：`rancher_diagnose_deployment`、`rancher_diagnose_pod`（按固定取证顺序，要求区分已确认事实、可能原因与未验证假设）。
+
+所有工具只接受 `site_id`、`cluster_id`、`namespace`、资源名这类标识，不接受 URL、API 路径或其他未定义字段。
+
+### 命令执行与终端
+
+```text
+rancher_exec_command: command 必须是数组，例如 ["df","-h"]
+```
+
+- 只允许诊断命令白名单（ls、df、free、top、ps、grep、netstat、curl 等）；
+- 禁止 sh、bash、python 等 Shell 与解释器，禁止 `sh -c` 形式与 shell 元字符；
+- 每次执行都需要扩展审批，默认超时 15 秒，输出上限 256 KiB，执行后写审计。
+
+交互式终端（P4，非第一版阻塞项）使用 Kubernetes Pod Exec 子协议（v4.channel.k8s.io）。浏览器 WebSocket 无法升级或账号没有 exec 权限时返回 `UNSUPPORTED_FEATURE`，不会退化成 DOM 自动化点击。
+
+### 错误码
+
+`AUTH_EXPIRED`、`PERMISSION_DENIED`、`SITE_NOT_FOUND`、`CLUSTER_NOT_FOUND`、`NAMESPACE_NOT_FOUND`、`RESOURCE_NOT_FOUND`、`RATE_LIMITED`、`REQUEST_TIMEOUT`、`BRIDGE_DISCONNECTED`、`BRIDGE_UNPAIRED`、`INVALID_ARGUMENT`、`OPERATION_REJECTED`、`STALE_RESOURCE`、`UPSTREAM_ERROR`、`UNSUPPORTED_FEATURE`。
+
+### MCP 常见问题
+
+**返回 BRIDGE_DISCONNECTED**：按顺序检查 Chrome 是否启动、扩展是否启用、MCP 是否已配对、扩展是否获得本地连接权限、`rancher-mcp bridge status` 是否显示扩展已连接。
+
+**返回 BRIDGE_UNPAIRED**：`rancher-mcp init` 后把新密钥粘贴到扩展设置页并保存，再点「重新连接」；轮换密钥后旧密钥立即失效。
+
+**返回 PERMISSION_DENIED**：扩展设置页的 AI 权限里没有开启运维操作或 Terminal Exec，或者当前 Rancher 账号本身没有该资源的权限（Rancher RBAC 是最终权威）。
+
+**日志里有敏感信息吗**：扩展在把日志交给 MCP 之前会脱敏 Authorization、Bearer、JWT、各类云密钥、连接串密码与私钥块；日志内容仍会进入当前 AI 客户端的上下文，客户端自身的上下文与数据处理规则不归扩展控制。
+
+**写操作会不会重复执行**：不会。operationId 一次一用，审批带参数摘要与过期时间，执行前校验 resourceVersion，重复确认直接拒绝。
+
 ## 数据与权限
 
 - 扩展不保存 Rancher 用户名、密码或 API Token。
@@ -113,6 +273,12 @@ Deployment 较多时切换到"全局"视图，可在同一屏查看五列紧凑�
 
   Rancher 的 Steve 列表把条目放在 `rows`、分页参数是 `page`/`max`，与 Kubernetes 的 `items`/`limit`/`continue` 不同，扩展两种都认。Cluster 级列表按 500 一页请求：实测请求 1000 时 Rancher 会返回空对象。
 
+- MCP 相关数据也只留在本机：
+  - 配对密钥保存在 `chrome.storage.local` 的独立键与 `~/Library/Application Support/rancher-mcp/config.json`（0600），不进入导出的配置文件；
+  - Bridge Daemon 只监听 `127.0.0.1:17381`，校验 Origin、扩展 ID、Host 头与 HMAC 配对证明；IPC Socket 权限 0600、所在目录 0700；
+  - 审计记录写在本机 `audit.jsonl`，只含时间、客户端名、工具名、站点/Cluster/Namespace/资源、审批状态与结果，不写 Cookie、Token、Secret 与日志正文；
+  - MCP 请求不经过任何开发者服务器。
+
 - Cluster 列表接口不可用时不会卡住发现服务：下拉框仍会列出本机已监控的 Cluster 和当前标签页里的 Cluster（从 `dashboard/c/<cluster>` 或 `k8s/clusters/<cluster>` 地址识别），状态栏与错误栏会写明每个接口各自的失败原因。发现服务标题旁显示当前构建版本，便于确认加载的是哪一版。
 
   状态栏会写明使用了哪种方式，例如“改用 Rancher 集合列表读取”或“改用按命名空间读取 12 个”；三条路径都不通时，错误提示会列出每一步失败的原因。
@@ -138,11 +304,21 @@ Deployment 较多时切换到"全局"视图，可在同一屏查看五列紧凑�
 ## 开发验证
 
 ```bash
-npm test
+npm test                              # 扩展回归 + 协议 + 安全 + 桥接 + MCP 工具 + 端到端
+cd mcp && npm install                 # 首次运行 MCP 测试前需要装依赖
 node --check background.js
 node --check popup.js
 node --check lib/rancher.js
 python3 -m json.tool manifest.json >/dev/null
+node mcp/scripts/sync-shared.js       # 改了 lib/bridge-protocol.js 或 lib/redaction.js 后同步到 mcp/shared
+```
+
+`npm test` 覆盖的关键点：工具参数严格校验（拒绝未定义字段、URL 与 API 路径）、权限分层、审批绑定参数摘要与过期、resourceVersion 变化返回 `STALE_RESOURCE`、写操作只执行一次、日志脱敏、审计不含凭据、Daemon 与多个 MCP 客户端并发、扩展断线与心跳超时、真实的 Daemon 进程拉起与停止。
+
+MCP 部分另有单元与端到端测试，全部使用本地 fixture，不连接任何真实集群：
+
+```bash
+node test/run-tests.js            # 全部套件（含 test/integration.test.js）
 ```
 
 ---
