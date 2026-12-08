@@ -502,7 +502,7 @@ test("approved operation executes once and records an audit entry", async () => 
   assert.ok(preview.operation_id);
   assert.equal(preview.state, "awaiting-approval");
   assert.equal(approval.views.length, 1);
-  assert.equal(approval.views[0].site.label, "rancher.example.com", "审批页应显示站点名称而不是只有 site_id");
+  assert.equal(approval.views[0].view.site.label, "rancher.example.com", "审批页应显示站点名称而不是只有 site_id");
 
   const committed = await handlers.dispatch("operation.commit", {
     operationId: preview.operation_id,
