@@ -117,6 +117,33 @@ test("tool inventory is unique and covers the documented capabilities", () => {
   }
 });
 
+test("settings page explains how to use MCP without leaving the UI", async () => {
+  const html = await readFile(new URL("options.html", ROOT), "utf8");
+  const js = await readFile(new URL("options.js", ROOT), "utf8");
+  for (const keyword of [
+    "接入指引",
+    "rancher-mcp init",
+    "rancher-mcp bridge status",
+    "cd mcp",
+    "Codex",
+    "Claude Code",
+    "Cursor",
+    "BRIDGE_DISCONNECTED",
+    "BRIDGE_UNPAIRED",
+    "STALE_RESOURCE",
+    "120 秒"
+  ]) {
+    assert.ok(html.includes(keyword), `设置页应包含「${keyword}」`);
+  }
+  assert.ok(js.includes("CLIENT_CONFIGS"), "配置片段应由 options.js 提供");
+  assert.ok(js.includes("renderGuide"), "接入指引应随真实状态更新");
+  // 界面里不能出现任何真实密钥形态的内容。
+  assert.ok(!/pairingKey\s*[:=]\s*"[0-9a-f]{32,}"/i.test(`${html}${js}`));
+  for (const id of ["step-1-dot", "step-2-dot", "step-3-dot", "step-4-dot", "client-config", "guide-progress"]) {
+    assert.ok(html.includes(`id="${id}"`), `缺少 ${id}`);
+  }
+});
+
 test("README and PRIVACY document the MCP boundary", async () => {
   const readme = await readFile(new URL("README.md", ROOT), "utf8");
   const privacy = await readFile(new URL("PRIVACY.md", ROOT), "utf8");

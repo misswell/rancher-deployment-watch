@@ -14,6 +14,26 @@ import { sitesFromWatches } from "./lib/rancher-sites.js";
 const PAIRING_MIN_LENGTH = 32;
 const LOCAL_ORIGIN = "http://127.0.0.1/*";
 
+// 接入指引里展示的三份客户端配置：只描述「启动哪个命令」，不含任何密钥。
+const CLIENT_CONFIGS = {
+  codex: {
+    label: "Codex",
+    code: `[mcp_servers.rancher]\ncommand = "rancher-mcp"\nargs = ["mcp"]`,
+    note: "写入 ~/.codex/config.toml；没有执行 npm link 时 command 改成 node，args 补上 mcp/bin/rancher-mcp.js 的绝对路径。"
+  },
+  claude: {
+    label: "Claude Code",
+    code: "claude mcp add rancher -- rancher-mcp mcp",
+    note: "等价于在 ~/.claude.json 的 mcpServers.rancher 里写 {\"command\":\"rancher-mcp\",\"args\":[\"mcp\"]}。"
+  },
+  cursor: {
+    label: "Cursor",
+    code: `{\n  "mcpServers": {\n    "rancher": {\n      "command": "rancher-mcp",\n      "args": ["mcp"]\n    }\n  }\n}`,
+    note: "写入 ~/.cursor/mcp.json（或项目级 .cursor/mcp.json）。"
+  }
+};
+let activeClient = "codex";
+
 const el = {
   version: document.getElementById("version"),
   enabled: document.getElementById("mcp-enabled"),
@@ -33,7 +53,16 @@ const el = {
   permTerminal: document.getElementById("perm-terminal"),
   sites: document.getElementById("sites"),
   auditRows: document.getElementById("audit-rows"),
-  auditEmpty: document.getElementById("audit-empty")
+  auditEmpty: document.getElementById("audit-empty"),
+  guideProgress: document.getElementById("guide-progress"),
+  clientConfig: document.getElementById("client-config"),
+  clientConfigNote: document.getElementById("client-config-note"),
+  copyClientConfig: document.getElementById("copy-client-config"),
+  steps: [1, 2, 3, 4].map((index) => ({
+    dot: document.getElementById(`step-${index}-dot`),
+    state: document.getElementById(`step-${index}-state`)
+  })),
+  tabs: ["codex", "claude", "cursor"].map((client) => document.getElementById(`tab-${client}`))
 };
 
 let settings = {};
@@ -72,8 +101,63 @@ async function loadState() {
   renderBridge(data[BRIDGE_STATUS_STORAGE_KEY] || {});
   renderPairing(data[MCP_PAIRING_STORAGE_KEY] || "");
   renderPermissions();
+  await renderGuide(data[MCP_PAIRING_STORAGE_KEY] || "", data[BRIDGE_STATUS_STORAGE_KEY] || {});
   await renderSites();
   renderAudit(data[MCP_AUDIT_STORAGE_KEY] || []);
+}
+
+function setStep(index, state, text, tone = "muted") {
+  const step = el.steps[index - 1];
+  if (!step) return;
+  step.state.textContent = text;
+  step.dot.className = `step-dot${tone === "ok" ? " ok" : tone === "bad" ? " bad" : ""}`;
+}
+
+// 把 4 步指引跟真实状态对齐：哪一步已完成、哪一步卡住了。
+async function renderGuide(pairingKey, bridgeStatus) {
+  const configured = typeof pairingKey === "string" && pairingKey.length >= PAIRING_MIN_LENGTH;
+  const mcp = mcpSettingsFromSettings(settings);
+  let localGranted = false;
+  try {
+    localGranted = Boolean(await chrome.permissions.contains({ origins: [LOCAL_ORIGIN] }));
+  } catch {
+    localGranted = false;
+  }
+  const connected = Boolean(bridgeStatus?.connected);
+  setStep(1, "muted", "需在终端执行");
+  setStep(2, configured ? "ok" : "bad", configured ? "已配置" : "未配置");
+  setStep(3, mcp.enabled && localGranted ? "ok" : "bad",
+    mcp.enabled && localGranted ? "已启用并授权" : mcp.enabled ? "已启用，未授权本地连接" : "未启用");
+  setStep(4, connected ? "ok" : "bad", connected ? "Bridge 已连接" : statusText(bridgeStatus));
+  const done = [configured, mcp.enabled && localGranted, connected].filter(Boolean).length;
+  el.guideProgress.textContent = `已完成 ${done} / 3（第 1 步在终端执行）`;
+}
+
+function renderClientConfig() {
+  const config = CLIENT_CONFIGS[activeClient] || CLIENT_CONFIGS.codex;
+  el.clientConfig.textContent = config.code;
+  el.clientConfigNote.textContent = config.note;
+  for (const tab of el.tabs) {
+    tab.classList.toggle("active", tab.id === `tab-${activeClient}`);
+  }
+}
+
+async function copyText(text, button) {
+  const value = String(text ?? "");
+  try {
+    await navigator.clipboard.writeText(value);
+  } catch {
+    // 剪贴板不可用时的兜底：选中命令行内容，用户手动复制。
+    const range = document.createRange();
+    range.selectNodeContents(button.closest(".cmd")?.querySelector("code") || el.clientConfig);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return;
+  }
+  const original = button.textContent;
+  button.textContent = "已复制";
+  setTimeout(() => { button.textContent = original; }, 1500);
 }
 
 function renderBridge(status) {
@@ -148,6 +232,25 @@ async function saveSettings(patch) {
 
 el.version.textContent = `v${chrome.runtime.getManifest().version}`;
 
+document.addEventListener("click", (event) => {
+  const copyButton = event.target.closest?.("[data-copy]");
+  if (copyButton) {
+    copyText(copyButton.dataset.copy, copyButton);
+    return;
+  }
+  const tab = event.target.closest?.("[data-client]");
+  if (tab) {
+    activeClient = tab.dataset.client;
+    renderClientConfig();
+  }
+});
+
+if (el.copyClientConfig) {
+  el.copyClientConfig.addEventListener("click", () => {
+    copyText(CLIENT_CONFIGS[activeClient]?.code || "", el.copyClientConfig);
+  });
+}
+
 el.enabled.addEventListener("change", () => {
   saveSettings({ enabled: el.enabled.checked });
 });
@@ -203,6 +306,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (changes[MCP_AUDIT_STORAGE_KEY]) loadState();
 });
 
+renderClientConfig();
 loadState().catch((error) => {
   el.bridgeError.textContent = `读取设置失败：${error?.message || "未知原因"}`;
 });

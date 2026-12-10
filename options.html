@@ -64,6 +64,32 @@
     th { color: var(--muted); font-weight: 500; }
     .empty { color: var(--muted); font-size: 12px; }
     .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    details.guide { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 4px 18px 14px; }
+    details.guide > summary { cursor: pointer; padding: 12px 0; list-style: none; display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+    details.guide > summary::-webkit-details-marker { display: none; }
+    details.guide > summary strong { font-size: 15px; }
+    .steps { margin: 8px 0 0; padding-left: 0; list-style: none; display: grid; gap: 12px; }
+    .steps li { border-left: 2px solid var(--line); padding-left: 12px; }
+    .step-head { display: flex; align-items: center; gap: 8px; }
+    .step-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+    .step-dot.ok { background: var(--ok); }
+    .step-dot.bad { background: var(--danger); }
+    .step-state { color: var(--muted); font-size: 12px; }
+    .cmd {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      background: rgba(127, 127, 127, 0.08); border-radius: 8px; padding: 6px 8px; margin: 6px 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+    }
+    .cmd code { white-space: pre-wrap; word-break: break-all; }
+    .cmd button { padding: 2px 8px; font-size: 12px; }
+    .tabs { display: flex; gap: 6px; margin: 6px 0; }
+    .tabs button { padding: 2px 10px; font-size: 12px; }
+    .tabs button.active { border-color: var(--accent); color: var(--accent); }
+    pre.snippet {
+      margin: 0; padding: 10px; border-radius: 8px; background: rgba(127, 127, 127, 0.08);
+      white-space: pre-wrap; word-break: break-all; font-size: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
   </style>
 </head>
 <body>
@@ -72,6 +98,44 @@
     <h1>Rancher Deployment Watch</h1>
     <span class="version" id="version"></span>
   </header>
+
+  <details class="guide" id="guide" open>
+    <summary>
+      <strong>接入指引：怎么用（4 步）</strong>
+      <span class="hint" id="guide-progress">—</span>
+    </summary>
+    <p class="hint">数据流：AI 客户端 → 本机 MCP Server → Bridge Daemon（只监听 127.0.0.1）→ 本扩展 → Rancher。Rancher Cookie 只留在浏览器里，AI 拿不到。</p>
+    <ol class="steps">
+      <li>
+        <div class="step-head"><span class="step-dot" id="step-1-dot"></span><strong>1. 在本机安装 MCP 组件</strong><span class="step-state" id="step-1-state">需在终端执行</span></div>
+        <p class="hint">在仓库目录执行（需要 Node 18.17 及以上）。<code>npm link</code> 只是把 <code>rancher-mcp</code> 放进 PATH，跳过时下面配置里改用 <code>node</code> + 绝对路径。</p>
+        <div class="cmd"><code>cd mcp &amp;&amp; npm install &amp;&amp; npm link</code><button data-copy="cd mcp && npm install && npm link">复制</button></div>
+      </li>
+      <li>
+        <div class="step-head"><span class="step-dot" id="step-2-dot"></span><strong>2. 生成配对密钥并粘贴到下面</strong><span class="step-state" id="step-2-state">未配置</span></div>
+        <div class="cmd"><code>rancher-mcp init</code><button data-copy="rancher-mcp init">复制</button></div>
+        <p class="hint">把输出的 64 位密钥粘贴到「配对密钥」一栏并保存；换机器或轮换后执行 <code>rancher-mcp token rotate</code> 再重新粘贴。</p>
+      </li>
+      <li>
+        <div class="step-head"><span class="step-dot" id="step-3-dot"></span><strong>3. 启用 MCP 并授权本地连接</strong><span class="step-state" id="step-3-state">未启用</span></div>
+        <p class="hint">打开下面的「启用 MCP」，再点「授权本地连接」；权限只覆盖 <code>http://127.0.0.1/*</code> 与 WebSocket 心跳。</p>
+      </li>
+      <li>
+        <div class="step-head"><span class="step-dot" id="step-4-dot"></span><strong>4. 配置 AI 客户端</strong><span class="step-state" id="step-4-state">未连接</span></div>
+        <div class="cmd"><code>rancher-mcp bridge status</code><button data-copy="rancher-mcp bridge status">复制</button></div>
+        <div class="tabs">
+          <button data-client="codex" id="tab-codex" class="active">Codex</button>
+          <button data-client="claude" id="tab-claude">Claude Code</button>
+          <button data-client="cursor" id="tab-cursor">Cursor</button>
+          <button id="copy-client-config">复制配置</button>
+        </div>
+        <pre class="snippet" id="client-config">—</pre>
+        <p class="hint" id="client-config-note">—</p>
+      </li>
+    </ol>
+    <p class="hint">权限默认只有只读；打开运维操作或 Terminal Exec 后，每次写操作都会弹出独立审批窗口，显示目标资源、改动前后的值、风险等级，120 秒不确认自动失效。</p>
+  </details>
+
 
   <section>
     <h2>MCP Bridge</h2>
@@ -92,6 +156,16 @@
       <button id="request-local" class="primary">授权本地连接</button>
     </div>
     <p class="hint">本地连接权限仅用于 127.0.0.1 的 WebSocket 心跳；Rancher 请求仍由扩展带 Cookie 发起。</p>
+    <table style="margin-top:10px">
+      <thead><tr><th>状态</th><th>含义与处理</th></tr></thead>
+      <tbody>
+        <tr><td>未启用</td><td>上面的「启用 MCP」没打开</td></tr>
+        <tr><td>未配对</td><td>没有配对密钥，或与 Daemon 的密钥不一致；重新执行 <code>rancher-mcp init</code> / <code>token rotate</code> 后粘贴</td></tr>
+        <tr><td>连接中 / 重连中</td><td>正在连本机 Bridge；先执行 <code>rancher-mcp bridge start</code>，仍失败看 <code>rancher-mcp bridge logs</code></td></tr>
+        <tr><td>已连接</td><td>可以到 AI 客户端里调用工具了</td></tr>
+        <tr><td>错误</td><td>看同一行的错误说明；常见是 Daemon 未启动或扩展 ID 与已配对记录不同</td></tr>
+      </tbody>
+    </table>
   </section>
 
   <section>
@@ -125,6 +199,20 @@
   <section>
     <h2>已授权 Rancher 站点</h2>
     <div id="sites" class="hint">—</div>
+  </section>
+
+  <section>
+    <h2>AI 调用失败时看这里</h2>
+    <table>
+      <thead><tr><th>错误码</th><th>怎么处理</th></tr></thead>
+      <tbody>
+        <tr><td><code>BRIDGE_DISCONNECTED</code></td><td>Chrome 未启动、扩展未启用、未配对、没给本地连接权限，或 Daemon 没运行（<code>rancher-mcp bridge start</code>）</td></tr>
+        <tr><td><code>BRIDGE_UNPAIRED</code></td><td>配对密钥缺失或已轮换：重新 <code>rancher-mcp init</code> 后粘贴并保存，再点「重新连接」</td></tr>
+        <tr><td><code>PERMISSION_DENIED</code></td><td>本页「AI 权限」没开对应级别，或当前 Rancher 账号对该资源无权限（Rancher RBAC 是最终权威）</td></tr>
+        <tr><td><code>STALE_RESOURCE</code></td><td>审批期间资源被改动：重新发起一次操作即可</td></tr>
+        <tr><td><code>UNSUPPORTED_FEATURE</code></td><td>当前集群/版本不支持（如未装 Metrics Server、WebSocket Exec 无法升级）</td></tr>
+      </tbody>
+    </table>
   </section>
 
   <section>
