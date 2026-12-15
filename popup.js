@@ -199,7 +199,7 @@ function changeTimeLabel(iso) {
   return `变化 ${text || "刚刚"}`;
 }
 
-// 变化时间与就绪时间相同（例如刚恢复正常）时不再重复显示，只在异常变化时补上说明。
+// 变化时间与正常时间相同（刚恢复时共用同一个翻转时刻）时不再重复显示，只在异常变化时补上说明。
 function changeTimeHtml(result) {
   const changeAt = Date.parse(result.lastChangeAt || "");
   if (Number.isNaN(changeAt)) return "";
@@ -292,7 +292,7 @@ function cardHtml(watch) {
      <footer class="card-footer">
        <span class="card-times">
          <span class="checked">${relativeTime(result.checkedAt)}</span>
-         <span class="ready-at" title="最近一次全部就绪的时间">${escapeHtml(readyTimeLabel(result.lastReadyAt))}</span>
+         <span class="ready-at" title="由异常转为正常的那一刻">${escapeHtml(readyTimeLabel(result.lastReadyAt))}</span>
          ${changeTimeHtml(result)}
        </span>
        <div class="card-actions">
@@ -371,7 +371,7 @@ function timelineItemHtml(event, watch) {
       <div class="timeline-card">
         <div class="timeline-times">
           <div class="timeline-time-block normal">
-            <span class="timeline-time-label">正常时间</span>
+            <span class="timeline-time-label" title="该次由异常转为正常的那一刻">正常时间</span>
             ${normalTime}
           </div>
           <div class="timeline-time-block abnormal">

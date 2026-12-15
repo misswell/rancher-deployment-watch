@@ -286,6 +286,61 @@ test("records the last ready time only when readiness is (re)reached", () => {
   assert.equal(nextLastReadyAt(broken, at("2026-10-06T00:00:00.000Z")), "2026-10-06T00:00:00.000Z");
 });
 
+test("treats the normal time as the instant a deployment turned from abnormal back to normal", () => {
+  // 由异常转为正常：优先取 Rancher 里 Available 条件的翻转时刻，比轮询时刻更接近真实转变。
+  const broken = { ok: true, status: "degraded", checkedAt: "2026-10-05T23:00:00.000Z", lastReadyAt: "2026-10-01T00:00:00.000Z" };
+  const recovered = {
+    ok: true,
+    status: "healthy",
+    checkedAt: "2026-10-06T00:00:00.000Z",
+    readySince: "2026-10-05T23:59:30.000Z"
+  };
+  assert.equal(nextLastReadyAt(broken, recovered), "2026-10-05T23:59:30.000Z");
+  assert.equal(nextLastChangeAt(broken, recovered), "2026-10-05T23:59:30.000Z");
+
+  // Available 条件没翻转（时间还是上一个正常周期）：退回本次检查时间，不接受过期时间。
+  assert.equal(
+    nextLastReadyAt(broken, { ...recovered, readySince: "2026-10-01T00:00:00.000Z" }),
+    "2026-10-06T00:00:00.000Z"
+  );
+  // 翻转时刻晚于本次检查（Rancher 与本机时钟偏差）：同样退回本次检查时间。
+  assert.equal(
+    nextLastReadyAt(broken, { ...recovered, readySince: "2026-10-06T00:05:00.000Z" }),
+    "2026-10-06T00:00:00.000Z"
+  );
+  // 请求失败只是没拿到数据，Deployment 没有从异常转为正常：保留原来的正常时间。
+  const fetchedNone = {
+    ok: false,
+    status: "unknown",
+    checkedAt: "2026-10-07T00:00:00.000Z",
+    lastReadyAt: "2026-09-20T00:00:00.000Z"
+  };
+  assert.equal(
+    nextLastReadyAt(fetchedNone, {
+      ok: true,
+      status: "healthy",
+      checkedAt: "2026-10-08T00:00:00.000Z",
+      readySince: "2026-10-08T00:00:00.000Z"
+    }),
+    "2026-09-20T00:00:00.000Z"
+  );
+  assert.equal(nextLastChangeAt(fetchedNone, { ok: true, status: "healthy", checkedAt: "2026-10-08T00:00:00.000Z" }), "2026-10-08T00:00:00.000Z");
+
+  // 缩容到 0 再扩容回来，也算一次由异常转为正常。
+  const paused = { ok: true, status: "paused", checkedAt: "2026-10-09T00:00:00.000Z", lastReadyAt: "2026-09-30T00:00:00.000Z" };
+  assert.equal(
+    nextLastReadyAt(paused, { ok: true, status: "healthy", checkedAt: "2026-10-10T00:00:00.000Z", readySince: "2026-10-09T23:58:00.000Z" }),
+    "2026-10-09T23:58:00.000Z"
+  );
+
+  // 时间线事件里，恢复正常那条记录的正常时间同样是翻转时刻。
+  const watch = { baseUrl: "https://rancher.example.com", clusterId: "prod", namespace: "pay", deployment: "api" };
+  const event = historyEventFor(watch, { ...recovered, lastReadyAt: "2026-10-05T23:59:30.000Z" }, broken);
+  assert.equal(event.status, "healthy");
+  assert.equal(event.normalAt, "2026-10-05T23:59:30.000Z");
+  assert.equal(event.abnormalAt, null);
+});
+
 test("sorts watches by last ready time, newest first", () => {
   const a = { deployment: "a" };
   const b = { deployment: "b" };
@@ -1805,4 +1860,3 @@ test("resolves every element id referenced from the popup", async () => {
     assert.ok(markup.includes(`id="${id}"`), `popup.js 引用的 #${id} 不存在`);
   }
 });
-
